@@ -26,7 +26,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "better-auth": "1.6.33"
+    "better-auth": "1.7.29"
   },
   "devDependencies": {
     "typescript": "~5.9.3"

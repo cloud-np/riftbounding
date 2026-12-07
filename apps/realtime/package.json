@@ -19,15 +19,15 @@
     "@rift/engine": "workspace:*",
     "@rift/protocol": "workspace:*",
     "@rift/sync": "workspace:*",
-    "better-auth": "1.6.33",
+    "better-auth": "1.7.29",
     "jose": "^6.2.13",
     "partyserver": "^0.5.10"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261021.1",
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@types/node": "^26.6.5",
-    "vite": "^8.3.5",
+    "vite": "^8.4.1",
     "vitest": "^5.0.5",
-    "wrangler": "^4.151.3"
+    "wrangler": "^4.171.0"
   }
 }
