@@ -88,6 +88,9 @@ export interface DragSession {
   startX: number;
   startY: number;
   startTimestamp: number;
+  /** Other Units travelling with this card in a group Standard Move (ghost stack + count). */
+  groupCards?: CardInstance[];
+  groupCount?: number;
 }
 
 export function mimeFor(kind: DragKind): string {

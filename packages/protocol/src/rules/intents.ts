@@ -65,6 +65,16 @@ export interface RulesManualDoneIntent {
 }
 
 /**
+ * Back out of a Pending play/activation before payment (product affordance; no rule allows a
+ * voluntary cancel: 350.1, 355.15, 358.5). Only the prompted player may send it, and only while
+ * the prompt's chain item is Pending with no cost paid.
+ */
+export interface RulesCancelIntent {
+  type: "rules_cancel";
+  promptId: string;
+}
+
+/**
  * 649–652 (R2-int): concede the game. A player may concede at any time (650); they lose and are
  * removed (651 / 652; in 2v2 with their team, 491.6.a). No payload.
  */
@@ -90,6 +100,7 @@ export type RulesIntent =
   | RulesEndTurnIntent
   | RulesChooseIntent
   | RulesManualDoneIntent
+  | RulesCancelIntent
   | RulesConcedeIntent
   | RulesSetAutoPassIntent;
 
@@ -110,5 +121,6 @@ export type RulesWireAction =
   | RulesEndTurnIntent
   | RulesChooseIntent
   | RulesManualDoneIntent
+  | RulesCancelIntent
   | RulesConcedeIntent
   | RulesSetAutoPassIntent;

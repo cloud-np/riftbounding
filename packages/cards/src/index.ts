@@ -15,3 +15,4 @@ export * from "./deck-text";
 export * from "./deck-builder";
 export * from "./deck-codes";
 export * from "./sealed";
+export * from "./ai-decks";

@@ -188,9 +188,18 @@ export interface Prompt {
   promptKey?: string;
   rule?: RuleRef;
   sourceItemId?: string;
+  /** The board object / card that owns the prompt (a trigger's source permanent, an activated ability's object). */
+  sourceObjectId?: string;
   options?: PromptOption[];
   min?: number;
   max?: number;
+  /**
+   * This prompt belongs to a Pending card play or activated ability before payment, so the
+   * prompted player may back out of it (`rules_cancel`). Only the play/activation prompt openers
+   * set it; the per-viewer redaction shell keeps it for the prompt's owner only.
+   * A product affordance, not a rules permission (350.1, 355.15, 358.5).
+   */
+  cancellable?: boolean;
   data?: PromptData;
 }
 

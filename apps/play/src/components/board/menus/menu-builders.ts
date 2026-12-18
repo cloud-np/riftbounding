@@ -5,7 +5,9 @@
  */
 import type { CardInstance } from "@rift/protocol";
 
+import { hasHiddenKeyword } from "../card/keywords";
 import { isChainAddable } from "../drag/drop-intents";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 
 export type CardMenuId =
   | "ping"
@@ -35,6 +37,10 @@ export interface ContextMenuEntry<TId extends string = string> {
   disabled?: boolean;
   /** Optional gesture/hint chip text (already localized or symbolic). */
   hint?: string;
+  /** i18n key resolved by the renderer into the hint chip (overrides `hint`). */
+  hintKey?: string;
+  /** i18n key resolved by the renderer into the item's native tooltip. */
+  titleKey?: string;
   tone?: "default" | "danger" | "positive";
 }
 
@@ -57,10 +63,6 @@ export interface CardMenuInput {
   isOrianna: boolean;
 }
 
-function hasHiddenKeyword(card: CardInstance): boolean {
-  return (card.keywords ?? []).some((keyword) => keyword.toLowerCase() === "hidden");
-}
-
 export function buildCardMenu(input: CardMenuInput): ContextMenuEntry<CardMenuId>[] {
   const { zone, card, isSelf, canAct } = input;
   const entries: ContextMenuEntry<CardMenuId>[] = [];
@@ -68,7 +70,7 @@ export function buildCardMenu(input: CardMenuInput): ContextMenuEntry<CardMenuId
     id: CardMenuId,
     labelKey: string,
     group: number,
-    extra: Partial<Pick<ContextMenuEntry<CardMenuId>, "disabled" | "tone" | "hint">> = {},
+    extra: Partial<Pick<ContextMenuEntry<CardMenuId>, "disabled" | "tone" | "hint" | "hintKey" | "titleKey">> = {},
   ) => {
     entries.push({ id, labelKey, group, disabled: extra.disabled ?? false, ...extra });
   };
@@ -77,7 +79,7 @@ export function buildCardMenu(input: CardMenuInput): ContextMenuEntry<CardMenuId
 
   if (zone === "runeArea") {
     push("recycle", "sim.tablet.recycle", 1, { disabled: !isSelf });
-    return entries;
+    return withoutManual(entries, MANUAL_CARD_MENU_IDS);
   }
 
   if (isSelf && (zone === "champion" || zone === "legend" || zone === "hand")) {
@@ -85,7 +87,11 @@ export function buildCardMenu(input: CardMenuInput): ContextMenuEntry<CardMenuId
   }
 
   if (isSelf && zone === "champion" && hasHiddenKeyword(card)) {
-    push("play-hidden", "sim.tablet.hidden", 1, { disabled: !canAct });
+    push("play-hidden", "rules.ui.hide", 1, {
+      disabled: !canAct,
+      hintKey: "rules.ui.hideCost",
+      titleKey: "rules.ui.hideTooltip",
+    });
   }
 
   if (isSelf && isChainAddable(zone, card) && !card.hidden) {
@@ -128,7 +134,7 @@ export function buildCardMenu(input: CardMenuInput): ContextMenuEntry<CardMenuId
     push("remove-buff", "sim.removeBuff", 3, { disabled: !canAct });
   }
 
-  return entries;
+  return withoutManual(entries, MANUAL_CARD_MENU_IDS);
 }
 
 export type HandMenuId = "play" | "play-hidden" | "chain" | "trash" | "banish" | "reveal" | "auto-pay";
@@ -146,7 +152,14 @@ export function buildHandMenu(input: HandMenuInput): ContextMenuEntry<HandMenuId
     { id: "play", labelKey: "sim.tablet.play", group: 0, disabled: !canAct },
   ];
   if (hasHiddenKeyword(card)) {
-    entries.push({ id: "play-hidden", labelKey: "sim.tablet.hidden", group: 0, disabled: !canAct });
+    entries.push({
+      id: "play-hidden",
+      labelKey: "rules.ui.hide",
+      hintKey: "rules.ui.hideCost",
+      titleKey: "rules.ui.hideTooltip",
+      group: 0,
+      disabled: !canAct,
+    });
   }
   entries.push(
     { id: "chain", labelKey: "sim.tablet.addToChain", group: 0, disabled: !canAct },
@@ -164,7 +177,7 @@ export function buildHandMenu(input: HandMenuInput): ContextMenuEntry<HandMenuId
   if (input.autoPayAvailable) {
     entries.push({ id: "auto-pay", labelKey: "current.autoPayCardCost", group: 2, disabled: !canAct });
   }
-  return entries;
+  return withoutManual(entries, MANUAL_HAND_MENU_IDS);
 }
 
 export type PileSlot = "mainDeck" | "runeDeck" | "trash" | "banished";
@@ -190,6 +203,40 @@ export type PileMenuId =
   | "hand_reveal"
   | "hand_draw"
   | "recycle_rune";
+
+/** Entries that change the board by hand instead of through the rules engine. */
+const MANUAL_CARD_MENU_IDS: ReadonlySet<CardMenuId> = new Set([
+  "recycle",
+  "chain",
+  "give-control",
+  "trash",
+  "banish",
+  "empower",
+  "disempower",
+  "remove-buff",
+]);
+const MANUAL_HAND_MENU_IDS: ReadonlySet<HandMenuId> = new Set(["chain", "trash", "banish"]);
+const MANUAL_PILE_MENU_IDS: ReadonlySet<PileMenuId> = new Set([
+  "press",
+  "burn",
+  "draw_main_deck",
+  "context_burn_main_deck",
+  "channel_rune_deck",
+  "context_channel_rune_deck",
+  "ready",
+  "shuffle_deck",
+  "shuffle_unrecycled",
+  "recycle_all",
+  "hand_draw",
+  "recycle_rune",
+]);
+
+function withoutManual<TId extends string>(
+  entries: ContextMenuEntry<TId>[],
+  manualIds: ReadonlySet<TId>,
+): ContextMenuEntry<TId>[] {
+  return SHOW_MANUAL_CONTROLS ? entries : entries.filter((entry) => !manualIds.has(entry.id));
+}
 
 export interface PileMenuInput {
   slot: PileSlot;
@@ -231,7 +278,7 @@ export function buildPileMenu(input: PileMenuInput): ContextMenuEntry<PileMenuId
         },
         { id: "context_burn_main_deck", labelKey: "sim.burn", group: 3, disabled, tone: "danger" },
       );
-      return entries;
+      return withoutManual(entries, MANUAL_PILE_MENU_IDS);
     case "runeDeck":
       entries.push(
         { id: "channel_rune_deck", labelKey: "sim.board.channelExhausted", group: 0, disabled },
@@ -239,20 +286,20 @@ export function buildPileMenu(input: PileMenuInput): ContextMenuEntry<PileMenuId
         { id: "context_rune_deck_look", labelKey: "sim.lookAtTopRune", group: 1, disabled },
         { id: "ready", labelKey: "sim.channelReady", group: 1, disabled },
       );
-      return entries;
+      return withoutManual(entries, MANUAL_PILE_MENU_IDS);
     case "trash":
       entries.push(
         { id: "show_trash", labelKey: "sim.showTrash", group: 0, disabled: !canAct || !isSelf },
         { id: "recycle_all", labelKey: "sim.recycleAll", group: 1, disabled },
         { id: "show_banished", labelKey: "sim.showBanished", group: 1, disabled: !canAct || !isSelf },
       );
-      return entries;
+      return withoutManual(entries, MANUAL_PILE_MENU_IDS);
     case "banished":
       entries.push(
         { id: "show_banished", labelKey: "sim.showBanished", group: 0, disabled: !canAct || !isSelf },
         { id: "show_trash", labelKey: "sim.showTrash", group: 1, disabled: !canAct || !isSelf },
       );
-      return entries;
+      return withoutManual(entries, MANUAL_PILE_MENU_IDS);
   }
 }
 
@@ -262,23 +309,29 @@ export function buildZoneMenu(
 ): ContextMenuEntry<PileMenuId>[] {
   const isSelf = input.owner === "self";
   if (zone === "hand") {
-    return [
-      {
-        id: "hand_reveal",
-        labelKey: input.handRevealed ? "sim.hideHandFromOpponent" : "sim.revealHand",
-        group: 0,
-        disabled: !input.canAct || !isSelf,
-      },
-      { id: "hand_draw", labelKey: "sim.drawShortcut", group: 0, disabled: !input.canAct || !isSelf },
-    ];
+    return withoutManual(
+      [
+        {
+          id: "hand_reveal",
+          labelKey: input.handRevealed ? "sim.hideHandFromOpponent" : "sim.revealHand",
+          group: 0,
+          disabled: !input.canAct || !isSelf,
+        },
+        { id: "hand_draw", labelKey: "sim.drawShortcut", group: 0, disabled: !input.canAct || !isSelf },
+      ],
+      MANUAL_PILE_MENU_IDS,
+    );
   }
-  return [
-    {
-      id: "recycle_rune",
-      labelKey: "sim.helpTour.runeRecycle",
-      group: 0,
-      disabled: !input.canAct || !isSelf || !input.hasRune,
-    },
-    { id: "channel_rune_deck", labelKey: "sim.board.channelExhausted", group: 0, disabled: !input.canAct || !isSelf },
-  ];
+  return withoutManual(
+    [
+      {
+        id: "recycle_rune",
+        labelKey: "sim.helpTour.runeRecycle",
+        group: 0,
+        disabled: !input.canAct || !isSelf || !input.hasRune,
+      },
+      { id: "channel_rune_deck", labelKey: "sim.board.channelExhausted", group: 0, disabled: !input.canAct || !isSelf },
+    ],
+    MANUAL_PILE_MENU_IDS,
+  );
 }

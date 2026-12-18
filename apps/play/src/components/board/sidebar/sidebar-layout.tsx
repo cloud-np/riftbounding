@@ -20,7 +20,8 @@ export interface SidebarLayoutValue {
 export const SidebarLayoutContext = createContext<SidebarLayoutValue | null>(null);
 
 export function useSidebarLayoutState(): SidebarLayoutValue {
-  const [collapsed, setCollapsed] = useState(false);
+  // Hidden by default: the board gets the full width and the chain shows on the board instead.
+  const [collapsed, setCollapsed] = useState(true);
   const toggle = useCallback(() => setCollapsed((current) => !current), []);
   const expand = useCallback(() => setCollapsed(false), []);
   return useMemo(() => ({ collapsed, toggle, expand }), [collapsed, expand, toggle]);

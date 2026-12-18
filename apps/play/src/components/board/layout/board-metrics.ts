@@ -334,10 +334,13 @@ export interface HandFanLayout {
 /** `H` (module 701010) — natural spread step for `count` cards. */
 export function naturalSpreadStep(count: number, cardWidthRem: number): number {
   if (count <= 1) return cardWidthRem;
+  // The original constants are tuned for the 5.2rem board card; scale them with the card so the
+  // enlarged own hand keeps the same proportional spacing instead of overlapping by half.
+  const k = Math.max(1, cardWidthRem / 5.2);
   const stepFor = (n: number) =>
     Math.min(
-      cardWidthRem - 0.28,
-      5.6 - (5.6 - 0.95) * Math.max(0, Math.min(1, (n - 5) / 22)),
+      cardWidthRem - 0.28 * k,
+      (5.6 - (5.6 - 0.95) * Math.max(0, Math.min(1, (n - 5) / 22))) * k,
     );
   let bestTotal = cardWidthRem;
   let step = stepFor(2);

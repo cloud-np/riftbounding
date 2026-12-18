@@ -3,6 +3,7 @@
  * inline segments so `RulesText` can draw the game's own icons instead of reading `[1][Order]`.
  *
  * Formats found in the data:
+ *   - `[[rule:811.1.b]]`      a Core Rules citation → `RuleRef` (excerpt + link + tooltip)
  *   - `[1]`, `[3]`            energy cost
  *   - `[Fury]` … `[Order]`    domain rune power (any case)
  *   - `[Rune]` / `[power]`    generic rune power
@@ -12,16 +13,22 @@
  *   - `:rb_fury:` style emoji codes and `<tags>` (stripped / mapped)
  */
 
+import { rulePlainText } from "@rift/rules/reference";
+
 export type RulesDomain = "Fury" | "Calm" | "Mind" | "Body" | "Chaos" | "Order";
 
 export type RulesSegment =
   | { kind: "text"; value: string }
+  | { kind: "rule"; ruleId: string }
   | { kind: "energy"; amount: number }
   | { kind: "domain"; domain: RulesDomain }
   | { kind: "rune" }
   | { kind: "might" }
   | { kind: "tap" }
   | { kind: "keyword"; value: string };
+
+/** Rule token: `[[rule:811.1.b]]` (also accepts two-part ids such as `[[rule:312]]`). */
+const RULE_TOKEN = /\[\[rule:([0-9]{2,3}(?:\.[0-9a-z]+)*)\]\]/giu;
 
 const DOMAINS: Record<string, RulesDomain> = {
   fury: "Fury",
@@ -74,26 +81,43 @@ export function parseRulesText(input: string | null | undefined): RulesSegment[]
     if (last?.kind === "text") last.value += value;
     else segments.push({ kind: "text", value });
   };
-  const re = /\[([^\]\n]{1,30})\]/g;
+  // `[[rule:811.1.b]]` first: the generic bracket matcher would otherwise split the inner token.
+  const ruleRe = new RegExp(RULE_TOKEN.source, "giu");
+  const preparedWithoutRules: string[] = [];
+  let cursor = 0;
+  for (let match = ruleRe.exec(prepared); match; match = ruleRe.exec(prepared)) {
+    preparedWithoutRules.push(prepared.slice(cursor, match.index));
+    preparedWithoutRules.push(`\u0000${match[1]}\u0000`);
+    cursor = match.index + match[0].length;
+  }
+  preparedWithoutRules.push(prepared.slice(cursor));
+  const tokenized = preparedWithoutRules.join("");
+  const re = /\[([^\]\n]{1,30})\]|\u0000([0-9]{2,3}(?:\.[0-9a-z]+)*)\u0000/giu;
   let index = 0;
-  for (let match = re.exec(prepared); match; match = re.exec(prepared)) {
-    pushText(prepared.slice(index, match.index));
-    const segment = classifyToken(match[1]!);
-    if (segment) segments.push(segment);
-    else pushText(match[0]);
+  for (let match = re.exec(tokenized); match; match = re.exec(tokenized)) {
+    pushText(tokenized.slice(index, match.index));
+    if (match[1] !== undefined) {
+      const segment = classifyToken(match[1]);
+      if (segment) segments.push(segment);
+      else pushText(match[0]);
+    } else if (match[2]) {
+      segments.push({ kind: "rule", ruleId: match[2].toLowerCase() });
+    }
     index = match.index + match[0].length;
   }
-  pushText(prepared.slice(index));
+  pushText(tokenized.slice(index));
   return segments;
 }
 
-/** Plain-text rendering of segments (aria-label / tests): tokens come back as `[token]`. */
+/** Plain-text rendering of segments (aria-label / tests): rule tokens become excerpt + number. */
 export function rulesSegmentsToPlain(segments: readonly RulesSegment[]): string {
   return segments
     .map((segment) => {
       switch (segment.kind) {
         case "text":
           return segment.value;
+        case "rule":
+          return rulePlainText(segment.ruleId);
         case "energy":
           return `[${segment.amount}]`;
         case "domain":

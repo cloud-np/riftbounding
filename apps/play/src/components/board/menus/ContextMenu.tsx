@@ -100,6 +100,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
                 role="menuitem"
                 disabled={item.disabled}
                 aria-checked={item.checked}
+                title={item.title ?? item.hint}
                 className={
                   ITEM_CLASS +
                   (item.tone === "danger" ? " text-[#ffd9d4]" : "") +

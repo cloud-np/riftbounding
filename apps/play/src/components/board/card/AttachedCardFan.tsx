@@ -104,6 +104,9 @@ export function AttachedCardFan({ cards, zone, owner, onCardEvent, token = false
         const faceDown = attachedCard.hidden || attachedCard.isPlaceholder || !attachedCard.name;
         const promptOption = !!interaction?.strictPromptOptionIds.has(attachedCard.id);
         const promptHovered = interaction?.strictPromptHoverId === attachedCard.id;
+        const promptTargeting = !!interaction?.strictPromptTargeting;
+        const promptSource = promptTargeting && interaction?.strictPromptSourceId === attachedCard.id;
+        const promptDimmed = promptTargeting && !promptOption && !promptSource;
         const zIndex = attachedFanZIndex(index, cards.length);
         return (
           <div
@@ -117,6 +120,8 @@ export function AttachedCardFan({ cards, zone, owner, onCardEvent, token = false
             data-attached-card-name={faceDown ? undefined : attachedCard.name}
             data-strict-prompt-option={promptOption ? "true" : undefined}
             data-strict-prompt-hover={promptHovered ? "true" : undefined}
+            data-strict-prompt-source={promptSource ? "true" : undefined}
+            data-strict-prompt-dim={promptDimmed ? "true" : undefined}
             role={promptOption ? "button" : undefined}
             tabIndex={promptOption ? 0 : undefined}
             className={`attached-card pointer-events-auto absolute ${
@@ -129,7 +134,11 @@ export function AttachedCardFan({ cards, zone, owner, onCardEvent, token = false
               top: 0,
               width: "var(--card-width)",
               height: "var(--gc-h, var(--card-height))",
-              zIndex,
+              // A prompt can choose attached gear (Weaponmaster, Azir…): lift it out from behind
+              // its unit so it is visible and clickable instead of a thin strip under the host.
+              zIndex: promptOption ? 40 : zIndex,
+              transform: promptOption ? "translate(32%, -16%)" : undefined,
+              transition: "transform 160ms ease-out",
             }}
             onPointerEnter={(event) => {
               if (event.pointerType && event.pointerType !== "mouse") return;

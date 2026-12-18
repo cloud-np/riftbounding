@@ -9,6 +9,7 @@ import type { CardInstance } from "@rift/protocol";
 import { cardArtUrl } from "@/lib/assets";
 import { SafeImg } from "../card/SafeImg";
 import { useBoardInteractionOptional } from "../interaction/context";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 
 const t = createTranslator("en");
 
@@ -53,7 +54,7 @@ export function PileViewer({
   // mode / sandbox rooms). Rules-driven "choose a card from your trash" goes through the strict
   // prompt, so in strict mode this viewer must never sit on top of that prompt.
   const strictLocked = isPileViewerReadOnly(interaction);
-  const editable = canModify && !strictLocked;
+  const editable = SHOW_MANUAL_CONTROLS && canModify && !strictLocked;
   const showPreview = interaction?.showCardPreview;
   const hidePreview = interaction?.hideCardPreview;
   useEffect(() => {

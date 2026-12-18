@@ -146,6 +146,7 @@ function openResumePrompt(
     ...(spec.promptKey ? { promptKey: spec.promptKey } : {}),
     rule: spec.rule,
     ...(continuation.env.itemId ? { sourceItemId: continuation.env.itemId } : {}),
+    ...(continuation.env.sourceObjectId ? { sourceObjectId: continuation.env.sourceObjectId } : {}),
     options: spec.options,
     min: spec.min,
     max: spec.max,

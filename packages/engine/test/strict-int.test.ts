@@ -90,14 +90,15 @@ describe("strict rules_concede routing [R650][R651.1]", () => {
     expect(result).toMatchObject({ ok: false, errorCode: "game_over", rule: "474" });
   });
 
-  it("[R410] a strict intent from a player without Priority is rejected with its rule", () => {
+  it("[R410] a strict intent from a player without Priority carries its rule as data", () => {
     const room = strictInGame();
     const result = applyGameAction(room, "p2", { type: "rules_pass" }, ctx());
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(typeof result.errorCode).toBe("string");
-    expect(typeof result.rule).toBe("string");
-    expect(result.error).toContain(`rule ${result.rule}`);
+    expect(result.rule).toBe("338.1.b");
+    // The rule id stays a separate field; user-facing surfaces render it through `RuleRef`.
+    expect(result.error).not.toContain(`rule ${result.rule}`);
   });
 
   it("sandbox rooms reject rules_concede and keep the room untouched", () => {

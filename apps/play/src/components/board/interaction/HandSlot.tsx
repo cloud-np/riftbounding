@@ -1,20 +1,30 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { createTranslator } from "@rift/i18n";
 import type { CardInstance } from "@rift/protocol";
 
 import { GameCard } from "../card/GameCard";
+import { hasHiddenKeyword } from "../card/keywords";
 import type { CardSide } from "../card/types";
 import { computeHandFan } from "../layout/board-metrics";
 import { CARD_ASPECT } from "../layout/board-metrics";
+import { hideAvailability, hideReasonText, hideTooltip } from "../strict/hide-actions";
 import { useLocalGameSettings } from "../settings/settings-values";
 import { useAnimationLevel } from "../theme/motion";
 import { useBoardInteractionOptional } from "./context";
 import type { GameActionIntent, BoardSlotProps } from "../slot-types";
 import { playBoardSound } from "./sfx";
-import { HandZoomLayer, type HandZoomAnchor } from "./HandZoomLayer";
+import type { HandZoomAnchor } from "./HandZoomLayer";
+
+/** Own-hand cards render this much larger than board cards (MTG Arena style hand). */
+export const HAND_CARD_SCALE = 2;
+/** Fraction of the own-hand card height that rests below the hand's bottom edge. */
+export const HAND_SINK = 0.46;
+/** Hovered own-hand card: scale and extra lift on top of un-sinking it. */
+export const HAND_HOVER_SCALE = 1.22;
+export const HAND_HOVER_EXTRA_LIFT = 0.04;
 import { HAND_FAN_SLOT_CLASS } from "../zones/HandFan";
 
 const t = createTranslator("en");
@@ -27,6 +37,93 @@ export interface HandSlotProps extends BoardSlotProps {
 function rootRem(): number {
   if (typeof document === "undefined") return 16;
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+}
+
+export interface HandCardActionsProps {
+  card: CardInstance;
+  /** Strict `legalIntents.playableCardIds` member (always true in sandbox). */
+  canPlay: boolean;
+  /** The card has the Hidden keyword (811.1.b). */
+  hidden: boolean;
+  /** Hide is legal now (ignored when `hidden` is false). */
+  hideEnabled: boolean;
+  /** Why Hide is disabled, from `hideAvailability` + `hideReasonText`. */
+  hideReason?: string;
+  onPlay: () => void;
+  onHide: () => void;
+}
+
+/**
+ * 811.1.b: the hovered/zoomed own-hand card's Play + Hide strip. The Hide button exists for
+ * every Hidden card; when hiding is illegal it stays visible, disabled, with the rules reason
+ * (and the long Hidden reminder as its enabled tooltip).
+ */
+export function HandCardActions({
+  card,
+  canPlay,
+  hidden,
+  hideEnabled,
+  hideReason,
+  onPlay,
+  onHide,
+}: HandCardActionsProps) {
+  if (!canPlay && !hidden) return null;
+  return (
+    <div
+      data-hand-card-actions="true"
+      data-card-id={card.id}
+      className="pointer-events-auto absolute bottom-[calc(100%+0.75rem)] left-1/2 z-[120] flex w-max max-w-[13rem] -translate-x-1/2 flex-col items-center gap-[0.12rem]"
+    >
+      <div className="flex items-center gap-[0.18rem] rounded-[0.2rem] border border-[rgba(201,218,249,0.32)] bg-[rgba(8,16,34,0.96)] p-[0.14rem] shadow-[0_10px_22px_rgba(2,6,18,0.58),inset_0_1px_0_rgba(230,239,255,0.06)] backdrop-blur-xl">
+        {canPlay ? (
+          <button
+            type="button"
+            data-testid="hand-play-action"
+            aria-label={t("sim.tablet.play") ?? "Play"}
+            title={t("sim.tablet.play") ?? "Play"}
+            className="pointer-events-auto inline-flex h-[1.5rem] items-center justify-center rounded-[0.14rem] border border-[rgba(139,222,189,0.55)] bg-[rgba(19,55,46,0.94)] px-[0.5rem] text-[0.56rem] font-bold uppercase tracking-[0.05em] text-[#c8f6e3] transition-colors hover:bg-[rgba(27,76,62,0.98)]"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onPlay();
+            }}
+          >
+            {t("sim.tablet.play") ?? "Play"}
+          </button>
+        ) : null}
+        {hidden ? (
+          <button
+            type="button"
+            data-testid="hand-hide-action"
+            data-hide-enabled={hideEnabled ? "true" : "false"}
+            data-hide-disabled-reason={hideEnabled ? undefined : hideReason}
+            aria-label={t("rules.ui.hide") ?? "Hide"}
+            title={hideEnabled ? hideTooltip(t) : (hideReason ?? t("rules.ui.hide") ?? "Hide")}
+            disabled={!hideEnabled}
+            className="pointer-events-auto inline-flex h-[1.5rem] items-center justify-center rounded-[0.14rem] border border-[rgba(171,158,188,0.62)] bg-[rgba(41,32,49,0.95)] px-[0.5rem] text-[0.56rem] font-bold uppercase tracking-[0.05em] text-[#e7e0e8] transition-colors hover:bg-[rgba(58,45,69,0.98)] disabled:cursor-default disabled:border-[rgba(171,158,188,0.24)] disabled:bg-[rgba(28,25,30,0.9)] disabled:text-[#8b8390] disabled:opacity-70"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!hideEnabled) return;
+              onHide();
+            }}
+          >
+            {t("rules.ui.hide") ?? "Hide"}
+          </button>
+        ) : null}
+      </div>
+      {hidden && !hideEnabled && hideReason ? (
+        <span
+          data-testid="hand-hide-reason"
+          className="max-w-[13rem] rounded-[0.14rem] border border-[rgba(171,158,188,0.3)] bg-[rgba(28,25,30,0.94)] px-[0.34rem] py-[0.12rem] text-center text-[0.5rem] font-medium leading-[1.25] text-[#bcb3c4]"
+        >
+          {hideReason}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -70,9 +167,10 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
       const handScale = touch
         ? Number.parseFloat(style.getPropertyValue("--tablet-hand-card-scale")) || 1
         : 1;
-      setLayoutCardWidthRem(touch ? baseRem * handScale + 0.65 / CARD_ASPECT : baseRem);
+      const base = touch ? baseRem * handScale + 0.65 / CARD_ASPECT : baseRem;
+      setLayoutCardWidthRem(owner === "self" && !touch ? base * HAND_CARD_SCALE : base);
     }
-  }, [railWidthRem, cardSizePercent]);
+  }, [railWidthRem, cardSizePercent, owner]);
 
   const player = state.players.find((candidate) => candidate.id === viewerId);
   const opponent = state.players.find(
@@ -133,11 +231,33 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
 
   const activeHoverId = handDragActive ? null : hoveredCardId;
   const hoveredIndex = activeHoverId ? fan.slots.findIndex((slot) => slot.card.id === activeHoverId) : -1;
+  const hoveredCard = owner === "self" && activeHoverId
+    ? (hand.find((card) => card.id === activeHoverId) ?? null)
+    : null;
+  const hoveredHidden = !!hoveredCard && hasHiddenKeyword(hoveredCard);
+  const hoveredHide = useMemo(() => {
+    if (!hoveredCard || !hoveredHidden || !interaction?.canAct || !interaction.strictView) return null;
+    return hideAvailability(
+      state,
+      interaction.strictView.actorId,
+      hoveredCard.id,
+      interaction.strictView.legal,
+    );
+  }, [hoveredCard?.id, hoveredHidden, interaction?.canAct, interaction?.strictView, state]);
+  const hoveredHideReason = hoveredHide ? hideReasonText(t, hoveredHide) : undefined;
+  const hoveredHideEnabled =
+    owner === "self" && hoveredHidden && (interaction?.strictView ? !!hoveredHide?.canHide : true);
+  const hoveredPlayable =
+    owner === "self" &&
+    !!hoveredCard &&
+    !!interaction?.canAct &&
+    (!interaction.strictView || interaction.strictView.playableCardIds.has(hoveredCard.id));
   /** Neighbours of the hovered card part to make room for its enlarged, raised copy. */
   const spreadFor = (index: number): string | undefined => {
     if (hoveredIndex < 0 || index === hoveredIndex) return undefined;
     const distance = Math.abs(index - hoveredIndex);
-    const amount = Math.max(0, 0.22 - 0.1 * (distance - 1)) * fan.cardWidthRem;
+    const near = owner === "self" ? 0.32 : 0.22;
+    const amount = Math.max(0, near - 0.1 * (distance - 1)) * fan.cardWidthRem;
     return `${(index > hoveredIndex ? 1 : -1) * amount}rem`;
   };
 
@@ -154,7 +274,13 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
       data-drop-zone-root="hand"
       data-ordered-drop-preview-index={previewGapIndex ?? -1}
       data-zone-owner={owner}
-      className="w-full min-h-0 border-none bg-transparent p-0 flex items-end justify-center shadow-none pointer-events-auto"
+      // The enlarged own hand overlaps the base row: only the cards themselves (and the reveal
+      // toggle) take the pointer, so base cards behind the hand band stay clickable. Drag events
+      // from the cards still bubble to this section's drop handlers.
+      className={
+        "w-full min-h-0 border-none bg-transparent p-0 flex items-end justify-center shadow-none " +
+        (owner === "self" && !handDragActive ? "pointer-events-none" : "pointer-events-auto")
+      }
       {...dropHandlers}
     >
       <div
@@ -165,7 +291,11 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
         data-hand-fan-presentation="standard"
         data-anim={animationLevel}
         data-hand-presentation-rail-width-rem={railWidthRem ?? undefined}
-        style={fan.railStyle}
+        style={
+          owner === "self"
+            ? { ...fan.railStyle, transform: `translateY(calc(var(--card-height) * ${HAND_SINK}))` }
+            : fan.railStyle
+        }
         onContextMenu={(event) => {
           if (event.shiftKey) return;
           event.preventDefault();
@@ -190,9 +320,12 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
                   ...(hovered
                     ? {
                         zIndex: 90,
-                        ["--fan-hover-raise" as string]: "calc(var(--card-height) * -0.08)",
+                        ["--fan-hover-raise" as string]:
+                          owner === "self"
+                            ? `calc(var(--card-height) * -${HAND_SINK + HAND_HOVER_EXTRA_LIFT})`
+                            : "calc(var(--card-height) * -0.08)",
                         ["--fan-rotate" as string]: "0deg",
-                        ["--hand-scale" as string]: owner === "self" ? 1 : 1.06,
+                        ["--hand-scale" as string]: owner === "self" ? HAND_HOVER_SCALE : 1.06,
                       }
                     : { ["--hand-spread" as string]: spreadFor(slotIndex) }),
                 }}
@@ -250,11 +383,6 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
                   data-preview-rotation="0"
                   data-card-id={card.id}
                   data-drop-zone="hand"
-                  style={
-                    hovered && owner === "self" && !faceDown
-                      ? { opacity: 0, transition: "opacity 120ms ease-out" }
-                      : { transition: "opacity 120ms ease-out" }
-                  }
                 >
                   <GameCard
                     card={card}
@@ -273,6 +401,18 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
                     playable={!!interaction?.strictView?.playableCardIds.has(card.id)}
                   />
                 </div>
+                {owner === "self" && hovered && !faceDown && interaction?.canAct &&
+                (hoveredPlayable || hoveredHidden) ? (
+                  <HandCardActions
+                    card={card}
+                    canPlay={hoveredPlayable}
+                    hidden={hoveredHidden}
+                    hideEnabled={hoveredHideEnabled}
+                    hideReason={hoveredHideReason}
+                    onPlay={() => interaction.playCard("hand", card, "self")}
+                    onHide={() => interaction.hideCard("hand", card, "self")}
+                  />
+                ) : null}
               </div>
             );
           })}
@@ -304,7 +444,7 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
             }
             data-hand-reveal-toggle="true"
             className={
-              "handRevealButton group/action absolute right-[-1.85rem] top-1/2 z-60 inline-flex h-[1.65rem] w-[1.65rem] -translate-y-1/2 items-center justify-center rounded-full border shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_5px_12px_rgba(3,8,18,0.24)] backdrop-blur-md transition-colors " +
+              "handRevealButton group/action pointer-events-auto absolute right-[-1.85rem] top-1/2 z-60 inline-flex h-[1.65rem] w-[1.65rem] -translate-y-1/2 items-center justify-center rounded-full border shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_5px_12px_rgba(3,8,18,0.24)] backdrop-blur-md transition-colors " +
               (handRevealed
                 ? "border-[rgba(125,218,237,0.58)] bg-[rgba(38,94,112,0.9)] text-[#e8fbff]"
                 : "border-[rgba(181,205,234,0.28)] bg-[rgba(18,31,51,0.8)] text-[#cfe2f7] hover:border-[rgba(204,226,249,0.42)] hover:bg-[rgba(29,47,72,0.84)]")
@@ -332,12 +472,6 @@ export function HandSlot({ state, viewerId, dispatch, owner = "self" }: HandSlot
           </button>
         ) : null}
       </div>
-      {owner === "self" ? (
-        <HandZoomLayer
-          card={hoveredIndex >= 0 ? ((fan.slots[hoveredIndex]?.card as CardInstance | undefined) ?? null) : null}
-          anchor={hoverAnchor}
-        />
-      ) : null}
     </section>
   );
 }

@@ -26,6 +26,8 @@ import type {
   ActionClock,
   AuthoritativePatchCommitMessage,
   AuthoritativeSnapshotMessage,
+  BotDecisionMessage,
+  BotDecisionRequestMessage,
   ClientToServerMessage,
   EmoteId,
   GameplayAction,
@@ -34,6 +36,7 @@ import type {
   RoomSessionDoc,
   RawActionClock,
   RoomShellAction,
+  RulesIntent,
   RuntimePatch,
   Spectator,
   ViewerRole,
@@ -858,6 +861,7 @@ export class MatchRuntime {
   private phaseHint: RoomSessionDoc["phase"] | null = null;
   /** Serializes shell actions so a fast second click is never dropped by the in-flight guard. */
   private shellActionQueue: Promise<void> = Promise.resolve();
+  private readonly botDecisionListeners = new Set<(request: BotDecisionRequestMessage) => void>();
   private readonly setState: (updater: (state: MatchRuntimeState) => MatchRuntimeState) => void;
 
   constructor(options: MatchRuntimeOptions) {
@@ -1525,6 +1529,19 @@ export class MatchRuntime {
       case "authoritative_patch_commit":
         this.handleAuthoritative(message as AuthoritativeWireMessage);
         return;
+      case "bot_decision_request": {
+        // "low"-difficulty practice bot: the server asks this device to pick the bot's action.
+        if (gameInstanceId !== realtimeSession.gameInstanceId) return;
+        const request = message as unknown as BotDecisionRequestMessage;
+        for (const listener of [...this.botDecisionListeners]) {
+          try {
+            listener(request);
+          } catch {
+            /* a faulty subscriber must not break the socket loop */
+          }
+        }
+        return;
+      }
       case "error":
         this.handleServerError(message);
         return;
@@ -2717,6 +2734,37 @@ export class MatchRuntime {
           ...(judgeCallId ? { judgeCallId } : {}),
         }),
       );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Subscribe to `bot_decision_request` (client-driven bot seat). Returns an unsubscribe. */
+  onBotDecisionRequest(listener: (request: BotDecisionRequestMessage) => void): () => void {
+    this.botDecisionListeners.add(listener);
+    return () => {
+      this.botDecisionListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Answer a `bot_decision_request`. `intent: null` declines (the server picks). The server
+   * ignores stale/duplicate replies and falls back to its own pick on timeout or rejection.
+   */
+  sendBotDecision(botId: string, requestId: string, intent: RulesIntent | null): boolean {
+    if (this.options.authSuspended) return false;
+    const socket = this.internals.socket;
+    if (!socket || socket.readyState !== 1) return false;
+    const message: BotDecisionMessage = {
+      type: "bot_decision",
+      gameInstanceId: this.options.realtimeSession.gameInstanceId,
+      botId,
+      requestId,
+      intent,
+    };
+    try {
+      socket.send(JSON.stringify(message));
       return true;
     } catch {
       return false;

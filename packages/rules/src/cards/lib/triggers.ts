@@ -29,6 +29,15 @@ export const WHEN_I_BECOME_EXHAUSTED: Trigger = {
   event: { type: "exhaust", subject: SELF },
 };
 
+/** "When another friendly unit becomes exhausted" (383.2.a, 415). */
+export const WHEN_ANOTHER_FRIENDLY_UNIT_BECOMES_EXHAUSTED: Trigger = {
+  kind: "event",
+  event: {
+    type: "exhaust",
+    subject: { cardType: "unit", controller: "self", excludeSource: true },
+  },
+};
+
 /** "When I become [Empowered]" (827.1.d). */
 export const WHEN_I_BECOME_EMPOWERED: Trigger = {
   kind: "event",

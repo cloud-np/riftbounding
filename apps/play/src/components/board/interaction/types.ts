@@ -24,7 +24,9 @@ export type ArmedAction =
   | { kind: "target"; sourceCardId: string; sourceCardName: string; sourceAnchor: "board" | "chain" }
   | { kind: "transfer_control" }
   | { kind: "equip"; equipmentCardId: string }
-  | { kind: "play_hidden"; cardId: string; from: Zone };
+  | { kind: "play_hidden"; cardId: string; from: Zone }
+  /** 811.1.b: Hide is legal at several battlefields; click one to hide there. */
+  | { kind: "hide"; cardId: string; from: Zone; cardName: string };
 
 export interface HoverPreviewState {
   card: CardInstance;
@@ -63,6 +65,8 @@ export interface MenuItemDescriptor {
   label: string;
   disabled?: boolean;
   hint?: string;
+  /** Native tooltip; used for the disabled Hide reason in strict rooms. */
+  title?: string;
   tone?: "default" | "danger" | "positive";
   checked?: boolean;
   onSelect: () => void;
@@ -135,8 +139,14 @@ export interface BoardInteractionValue {
   strictManual: boolean;
   /** 411.2 object-prompt options to highlight on the board. */
   strictPromptOptionIds: ReadonlySet<string>;
+  /** Eligible runes for a pending "recycle a rune" choice: raised + accent ring. */
+  strictRunePromptOptionIds: ReadonlySet<string>;
   /** Prompt option currently hovered in the banner's chip list (stronger board highlight). */
   strictPromptHoverId: string | null;
+  /** A card-target prompt is pending: valid candidates glow and other board cards recede. */
+  strictPromptTargeting: boolean;
+  /** The card/chain object the prompt acts from (kept visible while other cards dim). */
+  strictPromptSourceId: string | null;
 
   /* hover preview */
   showCardPreview: (card: CardInstance, anchor?: PreviewAnchorInput, options?: ShowCardPreviewOptions) => void;
@@ -146,6 +156,12 @@ export interface BoardInteractionValue {
 
   /* selection / modes */
   selectedCardIds: ReadonlySet<string>;
+  /** Units selected (in order) for one group Standard Move. */
+  selectedUnitIds: ReadonlySet<string>;
+  /** Battlefields the whole selected group may move to right now. */
+  selectionDestinationZones: ReadonlySet<string>;
+  /** Move every selected unit to one battlefield (clears the selection on success). */
+  moveSelectedUnitsTo: (zone: Zone) => boolean;
   targetableCardIds: ReadonlySet<string>;
   armedAction: ArmedAction;
   setArmedAction: (action: ArmedAction) => void;
@@ -166,6 +182,12 @@ export interface BoardInteractionValue {
   getDropZoneHandlers: (zone: string, owner: "self" | "opponent") => DropZoneHandlers;
   /** 811.1.b: drop pocket that hides the dragged card at this battlefield. */
   getHideDropZoneHandlers: (zone: string, owner: "self" | "opponent") => DropZoneHandlers;
+  /** 811.1.b: battlefields highlighted by the hand card's Hide targeting mode. */
+  hideTargetZones: ReadonlySet<string>;
+  /** 811.1.b: hide a hand/champion card (single legal battlefield, or start targeting). */
+  hideCard: (zone: Zone, card: CardInstance, owner: "self" | "opponent") => void;
+  /** 811.1.b: hide at the clicked battlefield while Hide targeting is armed. */
+  hideCardAt: (zone: string) => void;
   /** 411.2: click a player seat when it is a prompt option (choose-player). */
   handlePlayerTargetClick: (playerId: string) => void;
   handleZoneContextMenu: (zone: string, owner: "self" | "opponent", event: React.MouseEvent) => void;

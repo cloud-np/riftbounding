@@ -9,7 +9,7 @@ import type { Room, Selector } from "@rift/protocol";
 import type { RulesHost } from "../host";
 import { activeModifiers } from "./passives";
 import { modifierTargets } from "./index";
-import { hasUnitPresentAt } from "../state/presence";
+import { battlefieldController } from "../actions/control";
 
 export function enterReadyApplies(
   room: Room,
@@ -24,8 +24,10 @@ export function enterReadyApplies(
     if (active.controller !== controller) continue;
     if (modifier.battlefieldYouControl === true) {
       if (!(host.battlefieldZones(room) as string[]).includes(zone)) continue;
-      const present = host.activePlayerIds(room).filter((id) => hasUnitPresentAt(room, host, id, zone));
-      if (present.length !== 1 || present[0] !== controller) continue;
+      // 190.2 / 190.5: control is the stored battlefield state, not a presence proxy. The played
+      // unit is already in the zone when this replacement is applied, so counting the units
+      // present here would treat any battlefield (even one the opponent controls) as ours.
+      if (battlefieldController(room, zone, host) !== controller) continue;
     }
     const target = modifier.target;
     if (target && !modifierTargets(room, host, active, unitId, 1, { target })) continue;

@@ -9,6 +9,7 @@ import type { ChainEntry } from "@rift/protocol";
 
 import { CardArt } from "../card/CardArt";
 import { CardBack } from "../card/CardBack";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 import {
   CHAIN_ENTRY_MIME,
   hasFlowKeyword,
@@ -149,7 +150,7 @@ export function ChainEntryCard({
         }`}
         style={{ opacity: poseOpacity, transform: poseTransform, transformOrigin: "92% 100%" }}
       >
-        {canModify && (repeatAvailable || flowAvailable || timeWarp) ? (
+        {SHOW_MANUAL_CONTROLS && canModify && (repeatAvailable || flowAvailable || timeWarp) ? (
           <div
             className="pointer-events-none absolute left-[0.1rem] top-[0.1rem] z-40 flex flex-col gap-[0.18rem]"
             data-chain-top-card-action-stack="true"

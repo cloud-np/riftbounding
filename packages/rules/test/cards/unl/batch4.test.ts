@@ -139,6 +139,25 @@ describe("Unleashed batch 4 — combat, conquer and hold triggers", () => {
     ).not.toContain("Reaction");
   });
 
+  it("[C:Vi, Peacekeeper][R403.2][R411.2] the attack trigger prompt carries its board source and every enemy unit here", () => {
+    const s = withCards(["Vi, Peacekeeper"]);
+    const vi = place(s, "p1", "Vi, Peacekeeper", "base");
+    const first = place(s, "p2", "Whiteflame Protector", "battlefieldB");
+    const second = place(s, "p2", "Treasure Hunter", "battlefieldB");
+    const elsewhere = place(s, "p2", "Caitlyn, Patrolling", "base");
+    s.as("p1").move("Vi, Peacekeeper", "battlefieldB").expectOk();
+    s.expectPrompt("choose-target", "p1");
+    const prompt = s.room.rules!.prompt!;
+    const item = s.room.rules!.chain.find((entry) => entry.id === prompt.sourceItemId)!;
+    expect(item.kind).toBe("triggered");
+    expect(item.sourceObjectId).toBe(vi.id);
+    expect(prompt.sourceObjectId).toBe(vi.id);
+    expect(prompt.data?.sourceObjectId).toBe(vi.id);
+    const optionIds = (prompt.options ?? []).map((option) => option.objectId ?? option.id);
+    expect(optionIds).toEqual(expect.arrayContaining([first.id, second.id]));
+    expect(optionIds).not.toContain(elsewhere.id);
+  });
+
   it("[C:Trevor Snoozebottom][R383.4.d][R816] when I hold, play a ready 3 Might Sprite here", () => {
     const s = withCards(["Trevor Snoozebottom"]);
     holdWith(s, "Trevor Snoozebottom");

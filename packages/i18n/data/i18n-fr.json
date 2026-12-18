@@ -1746,6 +1746,8 @@
    "rules.prompt.chooseDestination": "Choisissez une destination",
    "rules.prompt.chooseDiscard": "Choisissez les cartes à défausser",
    "rules.prompt.chooseRecycle": "Choisissez les cartes à recycler",
+   "rules.prompt.chooseRuneToRecycle": "Choisissez une rune à recycler",
+   "rules.prompt.chooseRunesToRecycle": "Choisissez des runes à recycler",
    "rules.prompt.chooseSearch": "Choisissez une carte que vous avez trouvée",
    "rules.prompt.predictRecycle": "Prédiction : choisissez les cartes à recycler",
    "rules.prompt.orderTriggers": "Ordonnez vos compétences déclenchées",
@@ -1891,6 +1893,19 @@
    "rules.ui.hidePocket": "Cacher (face cachée)",
    "rules.ui.hideCost": "Coût : [A]",
    "rules.ui.hideDropHint": "Déposez ici pour cacher ; ou maintenez Alt en déposant sur le champ de bataille",
+   "rules.ui.hideHere": "Cacher ici",
+   "rules.ui.hideTooltip": "Caché — payez [A] pour placer cette carte face cachée sur un champ de bataille que vous contrôlez. À un tour ultérieur, jouez-la depuis là pour [0].",
+   "rules.ui.hideNoBattlefield": "Vous ne contrôlez aucun champ de bataille pouvant accueillir une carte face cachée.",
+   "rules.ui.hideZoneFull": "La zone face cachée de votre champ de bataille est déjà pleine.",
+   "rules.ui.hideCannotPay": "Vous ne pouvez pas payer [A] pour cacher cette carte.",
+   "rules.ui.hideCostZero": "Coût : [0]",
+   "rules.ui.hideTargetPrompt": [
+    "Choisissez un champ de bataille où cacher ",
+    [
+     "card"
+    ]
+   ],
+   "rules.ui.hideTargetHint": "Cliquez sur un champ de bataille surligné. Échap ou clic droit annule.",
    "rules.ui.targetAimInstruction": "Choisissez une cible : faites glisser la flèche vers une unité surlignée",
    "rules.ui.showdownAt": [
     "Confrontation à ",
@@ -1971,6 +1986,16 @@
    "rules.ui.reasonWithRule": [
     [
      "reason"
+    ],
+    " (règle ",
+    [
+     "rule"
+    ],
+    ")"
+   ],
+   "rules.ui.rulePlain": [
+    [
+     "excerpt"
     ],
     " (règle ",
     [

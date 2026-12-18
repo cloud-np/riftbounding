@@ -95,6 +95,7 @@ function redactPrompt(prompt: Prompt, context: RulesRedactionContext): Prompt {
       ...(prompt.promptKey !== undefined ? { promptKey: prompt.promptKey } : {}),
       ...(prompt.rule !== undefined ? { rule: prompt.rule } : {}),
       ...(prompt.sourceItemId !== undefined ? { sourceItemId: prompt.sourceItemId } : {}),
+      ...(prompt.sourceObjectId !== undefined ? { sourceObjectId: prompt.sourceObjectId } : {}),
       ...(data.reason !== undefined ? { data } : {}),
     };
   }

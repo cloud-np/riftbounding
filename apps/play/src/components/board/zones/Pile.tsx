@@ -8,6 +8,7 @@ import { CardBack } from "../card/CardBack";
 import type { CardBackSlot } from "@/lib/assets";
 import type { CardSide } from "../card/types";
 import { useBoardInteractionOptional } from "../interaction/context";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 
 interface StackPresentation {
   depthThresholds: Array<{ maxCount: number; value: number }>;
@@ -154,7 +155,12 @@ export function Pile({
   const interaction = useBoardInteractionOptional();
   const dropHandlers = interaction?.getDropZoneHandlers(dropZone ?? slot, owner);
   const canInteract = !!interaction?.canAct && owner === "self";
-  const draggable = canInteract && (slot === "mainDeck" || slot === "runeDeck") && !!topCard && count > 0;
+  const draggable =
+    SHOW_MANUAL_CONTROLS &&
+    canInteract &&
+    (slot === "mainDeck" || slot === "runeDeck") &&
+    !!topCard &&
+    count > 0;
   const stack = computePileStack(count, compact ? COMPACT_STACK : STANDARD_STACK, centerStackTopCard);
   const spread = stack.maxSpreadRem;
   const boxStyle: CSSProperties = {

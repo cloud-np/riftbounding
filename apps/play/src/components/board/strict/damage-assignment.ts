@@ -154,7 +154,11 @@ export function canStepUp(targets: readonly AssignTarget[], total: number, draft
 
 /* ------------------------------------------------------------------ plain-language hints */
 
-const ruleSuffix = (rule: string) => ` (rule ${rule})`;
+/**
+ * Rule citations are emitted as `[[rule:<id>]]` tokens so the dialog renders the engine's
+ * excerpt + number through `RulesText` / `RuleRef` instead of a raw rule number in prose.
+ */
+const ruleSuffix = (rule: string) => ` [[rule:${rule}]]`;
 const lethalOf = (targets: readonly AssignTarget[], id: string) => targets.find((t) => t.objectId === id)?.lethal ?? 0;
 
 function list(names: readonly string[]): string {

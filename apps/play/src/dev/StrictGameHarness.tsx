@@ -236,6 +236,8 @@ export function StrictGameHarness({ seed, scenario, botHand }: StrictGameHarness
         return step.record;
       },
       setBot: (on: boolean) => setBotOn(on),
+      /** Replace the whole room (e.g. a position built by the rules scenario DSL) for UI repros. */
+      loadRoom: (next: Room) => commit(next, timelineRef.current),
     };
     (window as unknown as { __riftStrict?: typeof hook }).__riftStrict = hook;
     return () => {

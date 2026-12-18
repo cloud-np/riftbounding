@@ -8,6 +8,7 @@ import type { CardInstance, Zone } from "@rift/protocol";
 import type { CardImageProfile } from "@/lib/assets";
 
 import { useBoardInteractionOptional } from "../interaction/context";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 import type { GameActionIntent } from "../slot-types";
 import { AttachedCardFan } from "./AttachedCardFan";
 import { attachedFanWidth } from "./attachments";
@@ -37,6 +38,18 @@ function isTokenZone(zone: Zone): boolean {
 function needsUprightFlip(owner: CardSide, zone: Zone): boolean {
   return owner === "opponent" && !/^battlefield/.test(zone);
 }
+
+/** Board zones whose non-candidate cards recede while a card/target prompt is pending. */
+const PROMPT_DIM_ZONES: ReadonlySet<Zone> = new Set<Zone>([
+  "base",
+  "battlefieldA",
+  "battlefieldB",
+  "battlefieldC",
+  "battlefieldToken",
+  "champion",
+  "legend",
+  "runeArea",
+]);
 
 export interface GameCardProps {
   card: CardInstance;
@@ -122,10 +135,25 @@ export function GameCard({
     playable ??
     (!!interaction?.strictView?.playableCardIds.has(card.id) ||
       !!interaction?.strictView?.activatableById.has(card.id));
+  const legalGlow = resolvedPlayable && !selected;
+  const selectedUnitOrder =
+    selected && interaction?.selectedUnitIds?.has(card.id)
+      ? [...interaction.selectedUnitIds].indexOf(card.id) + 1
+      : 0;
   const resolvedTargetable =
     targetable || !!interaction?.strictPromptOptionIds.has(card.id);
   const promptOption = !!interaction?.strictPromptOptionIds.has(card.id);
+  const promptRuneChoice = !!interaction?.strictRunePromptOptionIds?.has(card.id);
   const promptHovered = interaction?.strictPromptHoverId === card.id;
+  const promptTargeting = !!interaction?.strictPromptTargeting;
+  const promptSource = promptTargeting && interaction?.strictPromptSourceId === card.id;
+  const promptDimmed =
+    promptTargeting &&
+    PROMPT_DIM_ZONES.has(zone) &&
+    !promptOption &&
+    !promptRuneChoice &&
+    !promptSource &&
+    !selected;
   const effectiveHandler = onCardEvent ?? interaction?.handleCardEvent;
   const interactive = !!effectiveHandler;
   const canDrag = draggable || (!!interaction?.canAct && owner === "self");
@@ -229,7 +257,11 @@ export function GameCard({
               type="button"
               disabled={readOnly && !interactive}
               draggable={canDrag}
-              className={CARD_BUTTON_CLASS + (tokenMode ? " overflow-visible" : " overflow-hidden")}
+              className={
+                CARD_BUTTON_CLASS +
+                (tokenMode ? " overflow-visible" : " overflow-hidden") +
+                (legalGlow ? " rb-legal-glow" : "")
+              }
               style={tokenWidth ? { marginInline: "auto" } : undefined}
               data-drop-zone={zone}
               data-card-id={card.id}
@@ -249,7 +281,10 @@ export function GameCard({
                   : undefined
               }
               data-strict-prompt-option={promptOption ? "true" : undefined}
+              data-strict-prompt-rune={promptRuneChoice ? "true" : undefined}
               data-strict-prompt-hover={promptHovered ? "true" : undefined}
+              data-strict-prompt-dim={promptDimmed ? "true" : undefined}
+              data-strict-prompt-source={promptSource ? "true" : undefined}
               data-pose-preview={previewRotationDeg === 45 ? "exhaust" : "none"}
               data-pose-animation="none"
               data-preview-landscape="false"
@@ -299,6 +334,16 @@ export function GameCard({
               )}
             </button>
 
+            {selected ? (
+              <span
+                aria-hidden="true"
+                data-gc-selection-badge={selectedUnitOrder || "selected"}
+                className="pointer-events-none absolute -left-[0.24rem] -top-[0.24rem] z-50 inline-flex h-[1.26rem] min-w-[1.26rem] items-center justify-center rounded-full border-2 border-[#0b0a08] bg-[var(--rb-gold-bright,#f0d48a)] px-[0.12rem] text-[0.68rem] font-black leading-none text-[#211704] shadow-[0_0_0_1px_rgba(240,212,138,0.9),0_2px_6px_rgba(0,0,0,0.65)]"
+              >
+                {selectedUnitOrder || "✓"}
+              </span>
+            ) : null}
+
             <CardActionButtons card={card} zone={zone} owner={owner} faceDown={faceDown} />
 
             {pinged ? (
@@ -329,14 +374,14 @@ export function GameCard({
 
             {whiteCounter !== 0 || redCounter !== 0 ? (
               <span
-                className="pointer-events-auto absolute bottom-[0.12rem] left-1/2 z-20 inline-flex -translate-x-1/2 cursor-pointer items-center gap-[0.18rem] rounded-[0.16rem] border border-[rgba(220,236,255,0.34)] bg-[rgba(12,24,43,0.94)] px-[0.22rem] py-[0.06rem] text-(length:--card-label-chip-font-size) font-bold leading-none text-[#f2f7ff] shadow-[0_4px_10px_rgba(3,8,20,0.5)]"
+                className={`${SHOW_MANUAL_CONTROLS ? "pointer-events-auto cursor-pointer" : "pointer-events-none"} absolute bottom-[0.12rem] left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-[0.18rem] rounded-[0.16rem] border border-[rgba(220,236,255,0.34)] bg-[rgba(12,24,43,0.94)] px-[0.22rem] py-[0.06rem] text-(length:--card-label-chip-font-size) font-bold leading-none text-[#f2f7ff] shadow-[0_4px_10px_rgba(3,8,20,0.5)]`}
                 role="button"
                 tabIndex={0}
                 aria-label={`Counters ${whiteCounter} white, ${redCounter} red`}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  if (!interaction?.canAct || owner !== "self" || strictLocked) return;
+                  if (!SHOW_MANUAL_CONTROLS || !interaction?.canAct || owner !== "self" || strictLocked) return;
                   interaction.sendIntent({
                     type: "adjust_card_counter",
                     zone,
@@ -346,7 +391,7 @@ export function GameCard({
                   } as GameActionIntent);
                 }}
                 onContextMenu={(event) => {
-                  if (!interaction?.canAct || owner !== "self" || strictLocked) return;
+                  if (!SHOW_MANUAL_CONTROLS || !interaction?.canAct || owner !== "self" || strictLocked) return;
                   event.preventDefault();
                   event.stopPropagation();
                   interaction.sendIntent({
@@ -358,7 +403,7 @@ export function GameCard({
                   } as GameActionIntent);
                 }}
                 onWheel={(event) => {
-                  if (!interaction?.canAct || owner !== "self" || strictLocked) return;
+                  if (!SHOW_MANUAL_CONTROLS || !interaction?.canAct || owner !== "self" || strictLocked) return;
                   event.preventDefault();
                   event.stopPropagation();
                   const delta = event.deltaY < 0 ? 1 : -1;

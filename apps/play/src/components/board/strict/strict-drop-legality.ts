@@ -51,10 +51,11 @@ export function computeStrictDragLegality(
   const targets = strictTargetOptions(room, actorId, source.cardId);
   for (const id of targets.targetIds) targetIds.add(id);
   for (const zone of targets.targetZones) targetZones.add(zone);
-  // A targetless spell still plays through any battlefield/base drop (the engine turns the
-  // gesture into `rules_play`/`chain_add`); targeted spells must snap to a legal target.
+  // Spells have no Location: any board zone accepts the play. Dropping directly on a legal
+  // target still binds that target up front (the shortcut); a drop anywhere else starts the
+  // play and leaves the target choice to the engine prompt (355.7 / 411.2).
   const isSpell = /spell/i.test(findSourceCard(room, source)?.type ?? "");
-  if (isSpell && targetIds.size === 0) {
+  if (isSpell && playable) {
     zones.add("base");
     for (const zone of ["battlefieldA", "battlefieldB", "battlefieldC", "battlefieldToken"]) {
       zones.add(zone);

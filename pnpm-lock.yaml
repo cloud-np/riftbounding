@@ -178,6 +178,9 @@ importers:
       '@cloud-np/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@rift/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
       '@rift/cards':
         specifier: workspace:*
         version: link:../../packages/cards
@@ -190,6 +193,9 @@ importers:
       '@rift/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@rift/rules':
+        specifier: workspace:*
+        version: link:../../packages/rules
       '@rift/sync':
         specifier: workspace:*
         version: link:../../packages/sync
@@ -350,6 +356,34 @@ importers:
         specifier: ^4.3.3
         version: 4.3.3
 
+  packages/ai:
+    dependencies:
+      '@rift/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@rift/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@rift/rules':
+        specifier: workspace:*
+        version: link:../rules
+    devDependencies:
+      '@rift/cards':
+        specifier: workspace:*
+        version: link:../cards
+      '@rift/sync':
+        specifier: workspace:*
+        version: link:../sync
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.5
+      vite:
+        specifier: ^8.3.5
+        version: 8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)
+      vitest:
+        specifier: ^5.0.5
+        version: 5.0.5(@types/node@26.6.5)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0))
+
   packages/auth:
     dependencies:
       better-auth:
@@ -402,6 +436,9 @@ importers:
       '@rift/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@rift/rules':
+        specifier: workspace:*
+        version: link:../rules
     devDependencies:
       '@types/node':
         specifier: ^26.6.5

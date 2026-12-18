@@ -471,6 +471,9 @@ function intentToStep(
       return { by, endTurn: true };
     case "rules_manual_done":
       return { by, manualDone: true };
+    case "rules_cancel":
+      // A product affordance (back out of an unpaid pending play): replayed verbatim.
+      return { by, intent };
     case "rules_concede":
       return { by, concede: true };
     case "rules_choose":

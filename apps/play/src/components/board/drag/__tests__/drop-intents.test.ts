@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { getCardByName } from "@rift/cards";
 import type { CardInstance } from "@rift/protocol";
 
 import {
@@ -32,6 +33,20 @@ const base = {
   actorPlayerId: "p1",
   targetOwner: "self" as const,
 };
+
+/** The real Guards! print (SFD-154), optionally without the instance keyword array. */
+function guards(overrides: Partial<CardInstance> = {}): CardInstance {
+  const catalog = getCardByName("Guards!")!;
+  return card({
+    id: "guards_1",
+    name: catalog.name,
+    cardCode: catalog.id,
+    type: catalog.type,
+    text: catalog.text,
+    keywords: [...(catalog.keywords ?? [])],
+    ...overrides,
+  });
+}
 
 describe("drop intent mapping", () => {
   it("plays a hand card to base", () => {
@@ -76,6 +91,84 @@ describe("drop intent mapping", () => {
       targetZone: "base",
     });
     expect(intent?.type).toBe("chain_add");
+  });
+
+  it("[R811.1.b] hides the real Guards! spell dropped on a battlefield without a modifier", () => {
+    for (const instance of [guards(), guards({ keywords: undefined })]) {
+      const intent = buildDropIntent({
+        ...base,
+        source: source(
+          "boardCard",
+          { zone: "hand", cardId: instance.id, exhausted: false, hidden: false },
+          instance,
+        ),
+        targetZone: "battlefieldA",
+      });
+      expect(intent).toEqual({
+        type: "move_card",
+        from: "hand",
+        to: "battlefieldA",
+        cardId: instance.id,
+        asHidden: true,
+      });
+    }
+  });
+
+  it("[R811.1.b] a Hidden unit still plays normally on a battlefield drop; Alt forces Hide", () => {
+    const unit = card({
+      id: "hidden_unit",
+      name: "Evelynn, Entrancing",
+      cardCode: "UNL-141",
+      type: "Unit",
+      keywords: ["Hidden"],
+      text: "[Hidden] (Hide now for [Rune] to react with later for [0].)",
+    });
+    const drop = (asHidden?: boolean) =>
+      buildDropIntent({
+        ...base,
+        source: source(
+          "boardCard",
+          { zone: "hand", cardId: unit.id, exhausted: false, hidden: false },
+          unit,
+        ),
+        targetZone: "battlefieldA",
+        ...(asHidden ? { asHidden: true } : {}),
+      });
+    expect(drop()).toEqual({
+      type: "move_card",
+      from: "hand",
+      to: "battlefieldA",
+      cardId: unit.id,
+    });
+    expect(drop(true)).toMatchObject({ asHidden: true });
+  });
+
+  it("[R811.1.b] a Hidden gear dropped on a unit still equips instead of hiding", () => {
+    const gear = card({
+      id: "hidden_gear",
+      name: "Hidden Blade",
+      cardCode: "OGN-213",
+      type: "Gear",
+      keywords: ["Hidden"],
+      text: "[Hidden] (Hide now for [Rune] to react with later for [0].)",
+    });
+    const unit = card({ id: "unit_1", name: "Recruit", type: "Unit" });
+    const intent = buildDropIntent({
+      ...base,
+      source: source(
+        "boardCard",
+        { zone: "hand", cardId: gear.id, exhausted: false, hidden: false },
+        gear,
+      ),
+      targetZone: "battlefieldA",
+      targetCard: unit,
+    });
+    expect(intent).toEqual({
+      type: "equip_card",
+      equipmentCardId: gear.id,
+      unitCardId: unit.id,
+      asAttachment: true,
+    });
   });
 
   it("reorders within hand with toIndex", () => {

@@ -7,16 +7,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { getCardByName } from "@rift/cards";
 import { strictHiddenCards, strictLegalIntents, applyGameAction } from "@rift/engine";
 import type { Room } from "@rift/protocol";
 import { redactRoomForViewer } from "@rift/sync";
 
 import { BoardInteractionProvider } from "@/components/board/interaction";
 import { BoardInteractionContext } from "@/components/board/interaction/context";
-import type {
-  BoardInteractionValue,
-  DropZoneHandlers,
-} from "@/components/board/interaction/types";
+import { buildDropIntent } from "@/components/board/drag/drop-intents";
+import type { BoardInteractionValue, DropZoneHandlers } from "@/components/board/interaction/types";
 import { GameBoardView } from "@/components/board/layout/GameBoardView";
 import { BattlefieldLayer } from "@/components/board/layout/BattlefieldLayer";
 import { ChainSlot } from "@/components/board/chain";
@@ -31,6 +30,34 @@ import {
 } from "../../../../../../../packages/engine/test/strict-gestures-fixture";
 
 const noop = () => undefined;
+
+/** A Hidden spell (not in the fixture deck): the drop→wire path must keep Hide a move. */
+const HIDDEN_SPELL = {
+  id: "synthetic-hidden-spell",
+  name: "Stand United",
+  cardCode: "OGN-053",
+  type: "Spell",
+  text: "[HIDDEN] (Hide now for [Rune] to react with later for [0].)\n[ACTION] Buff a friendly unit.",
+  keywords: ["Hidden"],
+  domains: ["Calm"],
+  energyCost: 2,
+};
+
+/** The real card from the user report (SFD-154): a [Hidden] Order spell. */
+function guardsSpec(id = "synthetic-guards") {
+  const catalog = getCardByName("Guards!")!;
+  return {
+    id,
+    name: catalog.name,
+    cardCode: catalog.id,
+    type: catalog.type,
+    text: catalog.text,
+    keywords: [...(catalog.keywords ?? [])],
+    domains: [...catalog.domains],
+    energyCost: catalog.energyCost,
+    might: catalog.might,
+  };
+}
 
 function slotProps(room: Room, viewerId: string) {
   return {
@@ -154,12 +181,92 @@ describe("strict Hidden board UX [R811.1.b][R811.6]", () => {
     }
     expect(html).toContain("Hide (facedown)");
     expect(html).toContain("Cost: [A]");
+    expect(html).toContain('data-hide-drop-region="true"');
     expect(html).not.toContain(`data-hide-zone="${fixture.ids.keeperHand}"`);
+  });
+
+  it("a Hidden spell dropped to hide is moved facedown instead of being chained", () => {
+    const fixture = strictGestureRoom();
+    const card = addSyntheticCard(fixture.room, "p1", HIDDEN_SPELL, "hand");
+    const legal = strictLegalIntents(fixture.room, "p1")!;
+    const zone = legal.hideable?.find((entry) => entry.cardId === card.id)?.locations[0];
+    expect(zone).toBeTruthy();
+    const intent = buildDropIntent({
+      source: {
+        kind: "boardCard",
+        payload: { zone: "hand", cardId: card.id, exhausted: false, hidden: false },
+        card,
+      },
+      targetZone: zone as Parameters<typeof buildDropIntent>[0]["targetZone"],
+      targetOwner: "self",
+      viewerId: "p1",
+      actorPlayerId: "p1",
+      asHidden: true,
+      includeTarget: true,
+    });
+    expect(intent).toMatchObject({ type: "move_card", from: "hand", to: zone, asHidden: true });
+    const room = apply(
+      fixture.room,
+      "p1",
+      intent as Record<string, unknown> & { type: string },
+      fixture.ctx,
+    );
+    const placed = room.players[0]?.board?.[zone as "battlefieldA"]?.find(
+      (entry) => entry.id === card.id,
+    );
+    expect(placed?.hidden).toBe(true);
+    expect(room.rules?.chain).toEqual([]);
+  });
+
+  it("the real Guards! spell hides on a plain battlefield drop (no modifier)", () => {
+    const fixture = strictGestureRoom();
+    const catalog = getCardByName("Guards!")!;
+    const card = addSyntheticCard(
+      fixture.room,
+      "p1",
+      {
+        id: "synthetic-guards",
+        name: catalog.name,
+        cardCode: catalog.id,
+        type: catalog.type,
+        text: catalog.text ?? "",
+        keywords: undefined,
+        domains: [...catalog.domains],
+        energyCost: catalog.energyCost,
+        might: catalog.might,
+      },
+      "hand",
+    );
+    const intent = buildDropIntent({
+      source: {
+        kind: "boardCard",
+        payload: { zone: "hand", cardId: card.id, exhausted: false, hidden: false },
+        card,
+      },
+      targetZone: "battlefieldA",
+      targetOwner: "self",
+      viewerId: "p1",
+      actorPlayerId: "p1",
+      includeTarget: true,
+    });
+    expect(intent).toMatchObject({ type: "move_card", asHidden: true });
+    const room = apply(
+      fixture.room,
+      "p1",
+      intent as Record<string, unknown> & { type: string },
+      fixture.ctx,
+    );
+    expect(
+      room.players[0]?.board?.battlefieldA.find((entry) => entry.id === card.id)?.hidden,
+    ).toBe(true);
+    expect(room.rules?.chain).toEqual([]);
   });
 
   it("the Hide gesture puts the card facedown and hides its identity from the opponent", () => {
     const { room, cardId, zone } = hiddenRoom();
-    const placed = room.players[0]?.board?.[zone as "battlefieldA"]?.find((card) => card.id === cardId);
+    const placed = room.players[0]?.board?.[zone as "battlefieldA"]?.find(
+      (card) => card.id === cardId,
+    );
     expect(placed?.hidden).toBe(true);
     expect(room.rules?.objects[cardId]?.hiddenTurn).toBe(room.rules?.turn.number);
     const opponent = redactRoomForViewer(room, {
@@ -180,15 +287,17 @@ describe("strict Hidden board UX [R811.1.b][R811.6]", () => {
     let next = apply(room, "p1", { type: "end_turn" }, ctx);
     next = apply(next, "p2", { type: "end_turn" }, ctx);
     const legal = strictLegalIntents(next, "p1")!;
-    expect(
-      legal.playable?.some((entry) => entry.cardId === cardId && entry.fromFacedown),
-    ).toBe(true);
+    expect(legal.playable?.some((entry) => entry.cardId === cardId && entry.fromFacedown)).toBe(
+      true,
+    );
     expect(strictHiddenCards(next, "p1").find((card) => card.cardId === cardId)?.playableNow).toBe(
       true,
     );
     const html = renderBoard(next, "p1");
     expect(html).toContain(`data-card-id="${cardId}"`);
     expect(html).toMatch(/(?<!\[)data-strict-playable="true"/u);
+    expect(html).toContain('data-testid="hidden-play-hint"');
+    expect(html).toContain("Play from Hidden");
 
     const played = apply(
       next,
@@ -196,9 +305,10 @@ describe("strict Hidden board UX [R811.1.b][R811.6]", () => {
       { type: "toggle_exhausted", zone: zone as "battlefieldA", cardId, expectedExhausted: false },
       ctx,
     );
-    expect(played.players[0]?.board?.[zone as "battlefieldA"]?.find((card) => card.id === cardId)?.hidden).not.toBe(
-      true,
-    );
+    expect(
+      played.players[0]?.board?.[zone as "battlefieldA"]?.find((card) => card.id === cardId)
+        ?.hidden,
+    ).not.toBe(true);
   });
 
   it("same-turn play is rejected with the 420.1.a rule (toast reason)", () => {
@@ -218,6 +328,50 @@ describe("strict Hidden board UX [R811.1.b][R811.6]", () => {
     }
   });
 
+  it("sandbox rooms also hide the real Guards! on a plain battlefield drop", () => {
+    const ctx = makeContext();
+    const room = sandboxInGame(ctx);
+    const catalog = getCardByName("Guards!")!;
+    const card = addSyntheticCard(
+      room,
+      "p1",
+      {
+        id: "synthetic-guards-sandbox",
+        name: catalog.name,
+        cardCode: catalog.id,
+        type: catalog.type,
+        text: catalog.text ?? "",
+        domains: [...catalog.domains],
+        energyCost: catalog.energyCost,
+        might: catalog.might,
+      },
+      "hand",
+    );
+    const intent = buildDropIntent({
+      source: {
+        kind: "boardCard",
+        payload: { zone: "hand", cardId: card.id, exhausted: false, hidden: false },
+        card,
+      },
+      targetZone: "battlefieldA",
+      targetOwner: "self",
+      viewerId: "p1",
+      actorPlayerId: "p1",
+    });
+    expect(intent).toMatchObject({ type: "move_card", asHidden: true });
+    const hidden = apply(
+      room,
+      "p1",
+      intent as Record<string, unknown> & { type: string },
+      ctx,
+    );
+    expect(hidden.rules).toBeUndefined();
+    expect(
+      hidden.players[0]?.board?.battlefieldA.find((entry) => entry.id === card.id)?.hidden,
+    ).toBe(true);
+    expect(hidden.rules?.chain).toBeUndefined();
+  });
+
   it("sandbox rooms keep the sandbox hide handler", () => {
     const ctx = makeContext();
     const room = sandboxInGame(ctx);
@@ -229,20 +383,23 @@ describe("strict Hidden board UX [R811.1.b][R811.6]", () => {
       ctx,
     );
     expect(hidden.rules).toBeUndefined();
-    expect(hidden.players[0]?.board?.battlefieldA.find((entry) => entry.id === card.id)?.hidden).toBe(
-      true,
-    );
+    expect(
+      hidden.players[0]?.board?.battlefieldA.find((entry) => entry.id === card.id)?.hidden,
+    ).toBe(true);
   });
 
-  it("strict play hides the manual token panel and label affordances; sandbox keeps them", () => {
+  it("hides the manual token panel, action dock and label affordances in every play mode", () => {
     const { room } = hiddenRoom();
     const strictHtml = renderBoard(room, "p1");
     expect(strictHtml).not.toContain("data-token-quick-bar");
     expect(strictHtml).not.toContain("Label Card");
+    expect(strictHtml).not.toContain("data-board-action-dock");
 
     const ctx = makeContext();
     const sandbox = sandboxInGame(ctx);
     const sandboxHtml = renderBoard(sandbox, "p1");
-    expect(sandboxHtml).toContain("data-token-quick-bar");
+    expect(sandboxHtml).not.toContain("data-token-quick-bar");
+    expect(sandboxHtml).not.toContain("Label Card");
+    expect(sandboxHtml).not.toContain("data-board-action-dock");
   });
 });

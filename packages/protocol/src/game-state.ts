@@ -361,6 +361,13 @@ export interface GameplayLogEntry {
 
 /* ------------------------------------------------------------------ room */
 
+/** Practice-bot difficulty. "random"/"medium"/"high" are server-driven; "low" is decided on the host's device. */
+export type BotDifficulty = "random" | "low" | "medium" | "high";
+export const BOT_DIFFICULTIES: readonly BotDifficulty[] = ["random", "low", "medium", "high"];
+export function isBotDifficulty(value: unknown): value is BotDifficulty {
+  return value === "random" || value === "low" || value === "medium" || value === "high";
+}
+
 export interface RoomPlayer {
   id: string;
   seat: number;                          // 0..3
@@ -379,6 +386,8 @@ export interface RoomPlayer {
    * metadata; bot hands/decks are redacted exactly like any other opponent's.
    */
   isBot?: boolean;
+  /** Additive: practice-bot difficulty for an `isBot` seat (absent = "random"). */
+  botDifficulty?: BotDifficulty;
   board?: PlayerBoard;                   // absent while spectating seat-less or pre-deal
   /** session-doc fields mirrored onto live room players (35qz5rkx7yexy.js:26880+) */
   decklistRaw?: string;

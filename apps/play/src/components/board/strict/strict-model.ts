@@ -16,6 +16,7 @@ import type {
   WhoMayAct,
   WireAction,
 } from "@rift/protocol";
+import { rulesTextOutsideReminders } from "@rift/cards";
 import { promptTitle, type Translator } from "@rift/i18n";
 
 export function isStrictRoom(room: GameState | null | undefined): boolean {
@@ -32,8 +33,8 @@ export function strictRulesPanelEnabled(): boolean {
   return process.env.NODE_ENV !== "production";
 }
 
-/** Find a visible card by id anywhere on the (redacted) board or the chain display. */
-export function findCard(room: GameState, cardId: string): CardInstance | null {
+/** Find a visible card by id on a player's board (never the chain display). */
+export function findBoardCard(room: GameState, cardId: string): CardInstance | null {
   for (const player of room.players) {
     const board = player.board as unknown as Record<string, unknown> | undefined;
     if (!board) continue;
@@ -43,7 +44,12 @@ export function findCard(room: GameState, cardId: string): CardInstance | null {
       if (card) return card;
     }
   }
-  return room.chainEntries.find((entry) => entry.card.id === cardId)?.card ?? null;
+  return null;
+}
+
+/** Find a visible card by id anywhere on the (redacted) board or the chain display. */
+export function findCard(room: GameState, cardId: string): CardInstance | null {
+  return findBoardCard(room, cardId) ?? room.chainEntries.find((entry) => entry.card.id === cardId)?.card ?? null;
 }
 
 export function cardName(room: GameState, cardId: string): string {
@@ -111,6 +117,10 @@ export function strictStatus(
 
 /** A board prompt's instruction: the card's own prompt key, else the kind-specific instruction. */
 export function promptInstruction(t: Translator, prompt: Prompt): string {
+  if (prompt.promptKey?.startsWith("rules.")) {
+    const keyed = promptTitle(t, prompt);
+    if (keyed) return keyed;
+  }
   if (prompt.kind === "choose-target") {
     return t("rules.prompt.chooseTarget") ?? promptTitle(t, prompt);
   }
@@ -123,15 +133,57 @@ export function promptInstruction(t: Translator, prompt: Prompt): string {
   return promptTitle(t, prompt);
 }
 
+function promptSourceId(room: GameState, prompt: Prompt): string | null {
+  const item = prompt.sourceItemId
+    ? room.rules?.chain.find((entry) => entry.id === prompt.sourceItemId)
+    : undefined;
+  const dataSource = prompt.data?.sourceObjectId;
+  const id =
+    prompt.sourceObjectId ??
+    item?.sourceObjectId ??
+    (typeof dataSource === "string" && dataSource.length > 0 ? dataSource : undefined);
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
 /** The source card name of a pending play/trigger prompt (e.g. "Sand Soldier"). */
 export function promptSourceName(room: GameState, prompt: Prompt): string | null {
   const item = prompt.sourceItemId
     ? room.rules?.chain.find((entry) => entry.id === prompt.sourceItemId)
     : undefined;
-  return item?.cardName ?? item?.sourceName ?? null;
+  const named = item?.cardName ?? item?.sourceName;
+  if (named) return named;
+  const source = promptSourceId(room, prompt);
+  return source ? (findBoardCard(room, source)?.name ?? null) : null;
 }
 
-/** Where the aiming arrow starts: the chain item's card/entry or a source board object. */
+/** The card a pending prompt acts from: the trigger/activation source permanent or chain card. */
+export function promptSourceCard(room: GameState, prompt: Prompt): CardInstance | null {
+  const source = promptSourceId(room, prompt);
+  if (source) {
+    const board = findBoardCard(room, source);
+    if (board) return board;
+  }
+  const item = prompt.sourceItemId
+    ? room.rules?.chain.find((entry) => entry.id === prompt.sourceItemId)
+    : undefined;
+  if (item?.cardSnapshot) return item.cardSnapshot;
+  return item ? findCard(room, item.id) : null;
+}
+
+/** The source card's printed rules text (reminders removed), for the prompt banner. */
+export function promptSourceRulesText(room: GameState, prompt: Prompt): string | null {
+  const text = promptSourceCard(room, prompt)?.text?.trim();
+  if (!text) return null;
+  const rules = rulesTextOutsideReminders(text).replace(/\s+/gu, " ").trim();
+  return rules.length > 0 ? rules : null;
+}
+
+/**
+ * Where the aiming arrow starts. A triggered/activated ability acts from its permanent on the
+ * board; a played card acts from its chain entry. `sourceObjectId` makes the trigger's source
+ * explicit in the prompt payload, with the chain item as a fallback (e.g. a Deathknell whose
+ * source already left the board).
+ */
 export function promptSourceAnchor(
   room: GameState,
   prompt: Prompt,
@@ -139,11 +191,12 @@ export function promptSourceAnchor(
   const item = prompt.sourceItemId
     ? room.rules?.chain.find((entry) => entry.id === prompt.sourceItemId)
     : undefined;
+  const source = promptSourceId(room, prompt);
+  const onBoard = source ? findBoardCard(room, source) : null;
+  const abilitySource = item?.kind === "triggered" || item?.kind === "activated" || item?.origin === "trigger";
+  if (source && onBoard && abilitySource) return { id: source, anchor: "board" };
   if (item) return { id: item.id, anchor: "chain" };
-  const source = prompt.data?.sourceObjectId;
-  return typeof source === "string" && source.length > 0
-    ? { id: source, anchor: "board" }
-    : null;
+  return source ? { id: source, anchor: "board" } : null;
 }
 
 /**

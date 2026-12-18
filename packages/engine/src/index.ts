@@ -71,5 +71,6 @@ export {
   strictWhoMayAct,
 } from "./strict/view";
 export { pickStrictBotAction, createBotPickerRandom } from "./strict/bot";
+export { createEngineRulesHost } from "./strict/host";
 export { translateGesture } from "./strict/gestures";
 export { strictEffectiveMight } from "./strict/might";

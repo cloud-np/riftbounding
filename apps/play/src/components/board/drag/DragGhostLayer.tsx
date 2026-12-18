@@ -91,11 +91,22 @@ export function DragGhostLayer({ session, deckPositionActive = false }: DragGhos
   }, [session]);
 
   if (!session || !mounted || typeof document === "undefined") return null;
+  const fromHand =
+    "zone" in session.payload && (session.payload as { zone?: string }).zone === "hand";
+  const groupCards = session.groupCards ?? [];
+  const stackCards = groupCards
+    .filter((card) => card.id !== session.card?.id)
+    .slice(0, 2);
+  const groupCount = session.groupCount ?? groupCards.length;
+  const faceClass = fromHand
+    ? "absolute inset-0 origin-center overflow-hidden rounded-(--card-radius-main) shadow-[0_1.1rem_2.2rem_rgba(0,0,0,0.55)]"
+    : "absolute inset-0 origin-center overflow-hidden rounded-[0.22rem] border border-[rgba(165,184,207,0.22)] bg-[linear-gradient(165deg,rgba(49,73,99,0.96),rgba(34,53,74,0.94))] shadow-[inset_0_0_0_1px_rgba(188,206,228,0.06),0_10px_20px_rgba(4,10,24,0.42)]";
 
   return createPortal(
     <div
       ref={elementRef}
       data-card-drag-ghost="true"
+      data-drag-group-count={groupCount > 1 ? groupCount : undefined}
       className={
         "pointer-events-none fixed left-0 top-0 will-change-transform " +
         (deckPositionActive ? "z-[2147483500]" : "z-[2147483550]")
@@ -108,17 +119,39 @@ export function DragGhostLayer({ session, deckPositionActive = false }: DragGhos
           {
             ["--card-width" as string]: `${session.cardWidthPx}px`,
             ["--card-height" as string]: `${session.cardHeightPx}px`,
-            ["--card-radius-main" as string]: "0.22rem",
+            ["--card-radius-main" as string]: fromHand ? `${session.cardWidthPx * 0.055}px` : "0.22rem",
             width: `${session.cardWidthPx}px`,
             height: `${session.cardHeightPx}px`,
           } as React.CSSProperties
         }
       >
-        <div className="absolute inset-0 origin-center overflow-hidden rounded-[0.22rem] border border-[rgba(165,184,207,0.22)] bg-[linear-gradient(165deg,rgba(49,73,99,0.96),rgba(34,53,74,0.94))] shadow-[inset_0_0_0_1px_rgba(188,206,228,0.06),0_10px_20px_rgba(4,10,24,0.42)]">
+        {stackCards.map((card, index) => {
+          const offset = index + 1;
+          return (
+            <div
+              key={`${card.id}-${index}`}
+              aria-hidden="true"
+              data-drag-group-stack={offset}
+              className={faceClass}
+              style={{
+                transform: `translate(${offset * 7}px, ${offset * -5}px) scale(${1 - offset * 0.035})`,
+                opacity: 0.92 - index * 0.16,
+                filter: "brightness(0.82) saturate(0.9)",
+              }}
+            >
+              <GameCardFace
+                card={card}
+                profile="board"
+                labels={card.customLabels}
+              />
+            </div>
+          );
+        })}
+        <div className={faceClass}>
           {session.card ? (
             <GameCardFace
               card={session.card}
-              profile="board"
+              profile={fromHand ? "hand" : "board"}
               labels={session.card.customLabels}
             />
           ) : (
@@ -127,6 +160,16 @@ export function DragGhostLayer({ session, deckPositionActive = false }: DragGhos
             </div>
           )}
         </div>
+        {groupCount > 1 ? (
+          <span
+            aria-hidden="true"
+            data-drag-group-badge="true"
+            className="absolute -right-[0.42rem] -top-[0.42rem] z-10 inline-flex h-[1.35rem] min-w-[1.35rem] items-center justify-center gap-[0.12rem] rounded-full border-2 border-[#0b0a08] bg-[var(--rb-gold-bright,#f0d48a)] px-[0.16rem] text-[0.64rem] font-black leading-none text-[#211704] shadow-[0_0_0_1px_rgba(240,212,138,0.9),0_3px_8px_rgba(0,0,0,0.65)]"
+          >
+            <span className="tabular-nums">{groupCount}</span>
+            <span className="text-[0.46rem] uppercase tracking-[0.04em]">units</span>
+          </span>
+        ) : null}
       </div>
     </div>,
     document.body,

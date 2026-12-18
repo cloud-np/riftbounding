@@ -205,11 +205,8 @@ img.card-art-crop {
   display: none;
 }
 
-[data-motion="full"] .pcf-sheen {
-  display: block;
-  animation: pcfSheen 7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  animation-delay: var(--sheen-delay, 0s);
-}
+/* Shine is reserved for special cards: the epic / legendary sheen lives in rarity.css. Ordinary
+   faces, card backs, board tokens and runes never shine. */
 
 /* text furniture -------------------------------------------------- */
 
@@ -570,10 +567,7 @@ img.card-art-crop {
   display: none;
 }
 
-.pcb[data-motion="full"] .pcb-sheen {
-  display: block;
-  animation: pcfSheen 9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
+
 
 /* ------------------------------------------------------------------ full-card frame overlay */
 
@@ -654,9 +648,7 @@ img.card-art-crop {
   inset: -10% -40%;
 }
 
-.rtoken[data-motion="full"] .rtoken-art .pcf-sheen {
-  animation-duration: 9s;
-}
+
 
 .rtoken[data-exhausted] .rtoken-art {
   filter: saturate(0.5) brightness(0.74);
@@ -912,18 +904,104 @@ img.card-art-crop {
     inset 0 3cqw 6cqw rgba(255, 255, 255, 0.45);
 }
 
-/* No outline rings (owner request): selection lifts, targets breathe, unplayable cards dim. */
+/* Legal play / legal move destination: one shared treatment, driven by shared variables. */
+:root {
+  --rb-legal-ring-color: var(--rb-gold-bright, #f0d48a);
+  --rb-legal-ring-width: 1px;
+  --rb-legal-ring-glow:
+    0 0 0 1px rgba(240, 212, 138, 0.34),
+    0 0 0.85rem rgba(240, 212, 138, 0.42);
+  --rb-selection-ring-color: var(--rb-gold-bright, #f0d48a);
+  --rb-selection-ring-glow:
+    0 0 0 1px rgba(8, 6, 3, 0.9),
+    0 0 0 3px rgba(240, 212, 138, 0.88),
+    0 0 1.1rem rgba(240, 212, 138, 0.55);
+}
+
+.rb-legal-glow,
+[data-legal-drop-target="true"] {
+  outline: var(--rb-legal-ring-width) solid var(--rb-legal-ring-color) !important;
+  outline-offset: -2px;
+  box-shadow: var(--rb-legal-ring-glow) !important;
+}
+
+/* Selection is not shine: a static accent ring + lift + ordered badge, on cards and tokens alike.
+   Hover only brightens/lifts; rarity sheen stays inside the face. */
 .gc-button[data-gc-selected="true"] {
-  transform: translateY(-6%) scale(1.06);
-  z-index: 5;
+  transform: translateY(-8%) scale(1.07);
+  z-index: 6;
+  outline: 2px solid var(--rb-selection-ring-color);
+  outline-offset: 2px;
+  box-shadow: var(--rb-selection-ring-glow) !important;
+  filter: drop-shadow(0 0.8rem 0.8rem rgba(0, 0, 0, 0.62)) brightness(1.08);
+}
+
+/* Round tokens (runes) get no rectangular frame; their own glow/drop-shadow marks state. */
+.gc-button[data-gc-token="true"].rb-legal-glow,
+.gc-button[data-gc-token="true"][data-gc-selected="true"] {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.gc-button[data-gc-token="true"].rb-legal-glow .rtoken {
+  filter: drop-shadow(0 0 0.4rem rgba(240, 212, 138, 0.8));
 }
 
 .gc-button[data-gc-token="true"][data-gc-selected="true"] .rtoken {
-  filter: drop-shadow(0 0.7rem 0.7rem rgba(0, 0, 0, 0.72)) brightness(1.08);
+  transform: translateY(-4%) scale(1.07);
+  filter:
+    drop-shadow(0 0 0.08rem rgba(255, 250, 230, 0.95))
+    drop-shadow(0 0 0.55rem rgba(240, 212, 138, 0.95))
+    drop-shadow(0 0.7rem 0.7rem rgba(0, 0, 0, 0.72))
+    brightness(1.08);
 }
 
 .gc-button:not([data-gc-token="true"])[data-gc-selected="true"] {
-  filter: drop-shadow(0 0.8rem 0.8rem rgba(0, 0, 0, 0.6)) brightness(1.06);
+  filter: drop-shadow(0 0.8rem 0.8rem rgba(0, 0, 0, 0.6)) brightness(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-button[data-gc-selected="true"],
+  .gc-button[data-gc-token="true"][data-gc-selected="true"] .rtoken {
+    transition: none !important;
+  }
+}
+
+/* Pending "recycle a rune" choice: eligible runes lift out of the pool with the accent ring.
+   Uses the same shared legal/selection variables as playable cards, so themes recolor one place. */
+.gc-button[data-strict-prompt-rune="true"] {
+  transform: translateY(-0.42rem) scale(1.04);
+  z-index: 6;
+  outline: 2px solid var(--rb-legal-ring-color);
+  outline-offset: 2px;
+  box-shadow: var(--rb-selection-ring-glow) !important;
+  filter: drop-shadow(0 0.6rem 0.6rem rgba(0, 0, 0, 0.62)) brightness(1.08);
+  transition:
+    transform 160ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    box-shadow 160ms ease,
+    filter 160ms ease;
+}
+
+/* Round runes get the glow on their own silhouette instead of a rectangular frame. */
+.gc-button[data-gc-token="true"][data-strict-prompt-rune="true"] {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.gc-button[data-gc-token="true"][data-strict-prompt-rune="true"] .rtoken {
+  transform: translateY(-6%) scale(1.08);
+  filter:
+    drop-shadow(0 0 0.08rem rgba(255, 250, 230, 0.95))
+    drop-shadow(0 0 0.55rem rgba(240, 212, 138, 0.95))
+    drop-shadow(0 0.7rem 0.7rem rgba(0, 0, 0, 0.72))
+    brightness(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-button[data-strict-prompt-rune="true"],
+  .gc-button[data-gc-token="true"][data-strict-prompt-rune="true"] .rtoken {
+    transition: none !important;
+  }
 }
 
 .gc-button[data-strict-prompt-hover="true"],
@@ -931,12 +1009,34 @@ img.card-art-crop {
   filter: brightness(1.18);
 }
 
+/* Strict card-target prompt: valid candidates glow gold, every other board card recedes. */
+.gc-button[data-strict-prompt-option="true"]:not([data-strict-prompt-rune="true"]),
 .attached-card[data-strict-prompt-option="true"] {
-  filter: brightness(1.08);
+  filter: brightness(1.12) drop-shadow(0 0 0.5rem rgba(240, 212, 138, 0.68));
 }
 
-[data-anim="full"] .gc-button[data-gc-targetable="true"],
-[data-anim="full"] .gc-button[data-strict-prompt-option="true"] {
+[data-anim="full"] .gc-button[data-strict-prompt-option="true"]:not([data-strict-prompt-rune="true"]),
+[data-anim="full"] .attached-card[data-strict-prompt-option="true"] {
+  animation: gcPromptPulse 1.15s ease-in-out infinite alternate;
+}
+
+.gc-button[data-strict-prompt-dim="true"]:not([data-strict-prompt-option="true"]),
+.attached-card[data-strict-prompt-dim="true"]:not([data-strict-prompt-option="true"]) {
+  filter: brightness(0.48) saturate(0.5);
+  opacity: 0.78;
+  transition:
+    filter 160ms ease,
+    opacity 160ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-anim="full"] .gc-button[data-strict-prompt-option="true"],
+  [data-anim="full"] .attached-card[data-strict-prompt-option="true"] {
+    animation: none !important;
+  }
+}
+
+[data-anim="full"] .gc-button[data-gc-targetable="true"]:not([data-strict-prompt-option="true"]) {
   animation: gcBreathe 1.3s ease-in-out infinite alternate;
 }
 
@@ -958,6 +1058,15 @@ img.card-art-crop {
   }
 }
 
+@keyframes gcPromptPulse {
+  from {
+    filter: brightness(1.02) drop-shadow(0 0 0.18rem rgba(240, 212, 138, 0.35));
+  }
+  to {
+    filter: brightness(1.22) drop-shadow(0 0 0.7rem rgba(240, 212, 138, 0.85));
+  }
+}
+
 /* ------------------------------------------------------------------ hand */
 
 .handFanSlot.hand-slot {
@@ -969,7 +1078,7 @@ img.card-art-crop {
 }
 
 .handFanSlot.hand-slot[data-hand-hovered="true"] {
-  transition-duration: 300ms;
+  transition-duration: 170ms;
   filter: drop-shadow(0 0.6rem 0.7rem rgba(0, 0, 0, 0.5));
 }
 
@@ -979,6 +1088,11 @@ img.card-art-crop {
 
 [data-anim="off"] .handFanSlot.hand-slot {
   transition: none;
+}
+
+/* Sticky hand: the dragged card glows once lifted above the play line (release plays it). */
+:root[data-hand-play-armed="true"] [data-card-drag-ghost="true"] {
+  filter: drop-shadow(0 0 0.55rem rgba(120, 221, 183, 0.85)) brightness(1.08);
 }
 
 /* Keep the hovered card hoverable after it lifts away from the pointer. The extension hangs off

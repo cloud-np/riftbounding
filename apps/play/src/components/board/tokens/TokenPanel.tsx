@@ -8,6 +8,7 @@ import type { Zone } from "@rift/protocol";
 
 import { useBoardInteractionOptional } from "../interaction/context";
 import { playBoardSound } from "../interaction/sfx";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 import { filterTokenPresets, tokenPresetsForZone } from "./token-presets";
 import { SafeImg } from "../card/SafeImg";
 
@@ -81,7 +82,8 @@ export function TokenPanel({ zone, owner = "self", className }: TokenPanelProps)
     };
   }, [open]);
 
-  // Quick-add tokens are a manual tool: hidden in strict play (the rules engine creates tokens).
+  // Quick-add tokens are a manual tool: hidden in play (the rules engine creates tokens).
+  if (!SHOW_MANUAL_CONTROLS) return null;
   if (!interaction || owner !== "self" || (interaction.strictView && !interaction.strictManual)) return null;
 
   const zoneLabel = t(ZONE_LABEL_KEYS[zone] ?? "sim.battlefield") ?? zone;

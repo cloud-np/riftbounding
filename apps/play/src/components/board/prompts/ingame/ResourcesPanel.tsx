@@ -6,6 +6,7 @@ import { buildAutoPayPaymentBatch } from "@rift/engine";
 import { createTranslator } from "@rift/i18n";
 
 import { playBoardSound } from "../../interaction/sfx";
+import { SHOW_MANUAL_CONTROLS } from "../../manual-controls";
 import type { GameActionIntent } from "../../slot-types";
 
 const t = createTranslator("en");
@@ -49,6 +50,7 @@ export function PaymentTray({ room, viewerId, dispatch }: PaymentPanelProps) {
     dispatch(intent);
   };
 
+  if (!SHOW_MANUAL_CONTROLS) return null;
   if (room.phase !== "in_game") return null;
   // Strict rooms auto-plan payment; the sandbox payment tray would only be rejected.
   if (room.rulesMode === "strict") return null;

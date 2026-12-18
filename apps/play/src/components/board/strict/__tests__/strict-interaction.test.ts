@@ -170,7 +170,12 @@ describe("strict board gesture payloads (R4-gestures client)", () => {
       targetCard: target,
       includeTarget: true,
     });
-    expect(intent).toMatchObject({ type: "chain_add", from: "hand", cardId: spell.id, targetCardId: target.id });
+    expect(intent).toMatchObject({
+      type: "chain_add",
+      from: "hand",
+      cardId: spell.id,
+      targetCardId: target.id,
+    });
   });
 
   it("[R449] unit drag Base → battlefield sends move_card and the engine applies it", () => {
@@ -281,6 +286,42 @@ describe("strict board gesture payloads (R4-gestures client)", () => {
     });
   });
 
+  it("[R811.1.b] a Hidden spell dropped to hide stays a move_card, never a chain_add", () => {
+    const room = inGame();
+    const spell: CardInstance = {
+      id: "synthetic-hidden-spell",
+      name: "Stand United",
+      source: "mainDeck",
+      exhausted: false,
+      createdAt: 0,
+      ownerPlayerId: "p1",
+      type: "Spell",
+      keywords: ["Hidden"],
+      text: "[HIDDEN] (Hide now for [Rune] to react with later for [0].)",
+    };
+    const intent = buildDropIntent({
+      source: {
+        kind: "boardCard",
+        payload: { zone: "hand", cardId: spell.id, exhausted: false, hidden: false },
+        card: spell,
+      },
+      targetZone: "battlefieldA",
+      targetOwner: "self",
+      viewerId: "p1",
+      actorPlayerId: "p1",
+      targetCard: handCard(room),
+      asHidden: true,
+      includeTarget: true,
+    });
+    expect(intent).toEqual({
+      type: "move_card",
+      from: "hand",
+      to: "battlefieldA",
+      cardId: spell.id,
+      asHidden: true,
+    });
+  });
+
   it("[R376][R449] Use gestures are toggle_exhausted with expectedExhausted:false", () => {
     expect(strictUseGesture("legend", "legend_1")).toEqual({
       type: "toggle_exhausted",
@@ -337,7 +378,12 @@ describe("strict board gesture payloads (R4-gestures client)", () => {
       promptOptionForAction(prompt, { type: "toggle_exhausted", zone: "hand", cardId: card.id }),
     )?.toMatchObject({ id: card.id });
     expect(
-      promptOptionForAction(prompt, { type: "move_card", from: "hand", to: "battlefieldA", cardId: "x" }),
+      promptOptionForAction(prompt, {
+        type: "move_card",
+        from: "hand",
+        to: "battlefieldA",
+        cardId: "x",
+      }),
     )?.toMatchObject({ id: "battlefieldA" });
     expect(promptNeedsAccumulation(prompt)).toBe(true);
     let selected = togglePromptSelection(prompt, [], card.id);
@@ -415,7 +461,9 @@ describe("strict board gesture payloads (R4-gestures client)", () => {
       max: 1,
     };
     expect(promptHasBoardTargets(room, prompt)).toBe(false);
-    expect(promptOptionForAction(prompt, { type: "toggle_exhausted", zone: "base", cardId: "x" })).toBeNull();
+    expect(
+      promptOptionForAction(prompt, { type: "toggle_exhausted", zone: "base", cardId: "x" }),
+    ).toBeNull();
   });
 
   it("[contract:§4] an illegal strict gesture is refused by the dry-run highlight", () => {

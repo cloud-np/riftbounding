@@ -8,7 +8,8 @@
  *  - response `{ok, operationId, roomCode, playerId, controlledPlayerIds?, phase?}`.
  */
 
-import type { RoomPhase } from "@rift/protocol";
+import { isBotDifficulty } from "@rift/protocol";
+import type { BotDifficulty, RoomPhase } from "@rift/protocol";
 import { newId } from "./ids";
 import type {
   CoreClock,
@@ -136,6 +137,14 @@ export class CoordinatorCore {
     const rulesMode: "strict" | undefined =
       botOpponent || body.rulesMode === "strict" ? "strict" : undefined;
 
+    const botDifficulty: BotDifficulty = isBotDifficulty(body.botDifficulty)
+      ? body.botDifficulty
+      : "random";
+    const opponentDecklist =
+      typeof body.opponentDecklist === "string" && body.opponentDecklist.trim().length > 0
+        ? body.opponentDecklist
+        : null;
+
     const controlledPlayerIds: string[] = [hostId];
     const players: MatchRoomSeed["players"] = [
       {
@@ -157,10 +166,13 @@ export class CoordinatorCore {
         name: botOpponent ? "Practice Bot" : "Opponent",
         seat: 1,
         authSubject: null,
-        decklist: typeof body.opponentDecklist === "string" ? body.opponentDecklist : decklist,
-        ...(constructedDeckRegistration ? { constructedDeckRegistration } : {}),
+        decklist: opponentDecklist ?? decklist,
+        // A bot with its own deck must not inherit the host's registration (it would win).
+        ...(constructedDeckRegistration && !(botOpponent && opponentDecklist)
+          ? { constructedDeckRegistration }
+          : {}),
         isSoloOpponent: true,
-        ...(botOpponent ? { isBot: true } : {}),
+        ...(botOpponent ? { isBot: true, botDifficulty } : {}),
         ...(!botOpponent ? { controlledPlayerIds } : {}),
       });
     }

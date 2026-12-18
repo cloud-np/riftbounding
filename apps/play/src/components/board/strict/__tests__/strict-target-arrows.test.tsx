@@ -19,7 +19,7 @@ import {
   promptOptionMatchIds,
   togglePromptSelection,
 } from "../strict-interaction";
-import { promptSourceAnchor } from "../strict-model";
+import { promptSourceAnchor, promptSourceRulesText } from "../strict-model";
 import { addPool } from "../../../../../../../packages/rules/test/rules/engine-r4/d/helpers";
 import { placeUnit } from "../../../../../../../packages/rules/test/rules/combat/helpers";
 import { scenario, type RulesScenario } from "../../../../../../../packages/rules/test/scenarios/dsl";
@@ -53,6 +53,20 @@ function multiTarget(): { s: RulesScenario; prompt: Prompt } {
   placeUnit(s, "p1", "Treasure Hunter", "base", "pin-c");
   s.as("p1").play("Back to Back").expectOk();
   return { s, prompt: s.room.rules!.prompt! };
+}
+
+function viAttackTrigger(): {
+  s: RulesScenario;
+  prompt: Prompt;
+  viId: string;
+  enemies: [string, string];
+} {
+  const s = withCards(["Vi, Peacekeeper"]);
+  const vi = placeUnit(s, "p1", "Vi, Peacekeeper", "base", "vi-source");
+  const first = placeUnit(s, "p2", "Whiteflame Protector", "battlefieldB", "vi-enemy-a");
+  const second = placeUnit(s, "p2", "Treasure Hunter", "battlefieldB", "vi-enemy-b");
+  s.as("p1").move("Vi, Peacekeeper", "battlefieldB").expectOk();
+  return { s, prompt: s.room.rules!.prompt!, viId: vi.id, enemies: [first.id, second.id] };
 }
 
 function battlefieldTarget(): { s: RulesScenario; prompt: Prompt } {
@@ -94,6 +108,36 @@ describe("strict arrow targeting [R355.7][R355.8][R355.9]", () => {
     expect(answer).toMatchObject({ type: "rules_choose", promptId: prompt.id });
     s.as("p1").apply(answer).expectOk();
     expect(s.room.rules?.prompt).toBe(null);
+  });
+
+  it("[C:Vi, Peacekeeper] a triggered target prompt aims from Vi's board position, not the chain", () => {
+    const { s, prompt, viId, enemies } = viAttackTrigger();
+    expect(prompt.kind).toBe("choose-target");
+    expect(prompt.sourceItemId).toBe(s.room.rules!.chain[0]!.id);
+    expect(prompt.sourceObjectId).toBe(viId);
+    expect(prompt.data?.sourceObjectId).toBe(viId);
+    expect(promptSourceAnchor(s.room, prompt)).toEqual({ id: viId, anchor: "board" });
+    expect(promptSourceRulesText(s.room, prompt)).toContain("Stun");
+
+    const optionIds = promptOptionMatchIds(prompt);
+    for (const enemyId of enemies) {
+      expect(aimTargetForIds([enemyId], optionIds)).toEqual({ targetId: enemyId, status: "valid" });
+    }
+    expect(aimTargetForIds([viId], optionIds)).toEqual({ targetId: null, status: "invalid" });
+
+    // After the choice the (public) arrow runs source permanent -> chosen enemy until resolve.
+    s.as("p1").apply(promptChooseIntent(prompt, [enemies[0]])).expectOk();
+    const item = s.room.rules!.chain.at(-1)!;
+    expect(item.choices["target:0"]).toBe(enemies[0]);
+    const points = new Map([
+      [viId, { x: 10, y: 20 }],
+      [item.id, { x: 999, y: 999 }],
+      [enemies[0], { x: 210, y: 120 }],
+    ]);
+    const arrows = collectChainTargetArrows(s.room, "p1", (id) => points.get(id) ?? null);
+    expect(arrows).toHaveLength(1);
+    expect(arrows[0]?.path.startsWith("M 10.00 20.00 ")).toBe(true);
+    expect(arrows[0]?.path).toContain("210.00 120.00");
   });
 
   it("a multi-target prompt pins, unpins, and auto-confirms at max", () => {

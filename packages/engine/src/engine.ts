@@ -46,12 +46,12 @@ function failure(error: string, errorCode?: string): EngineResult {
   return { ok: false, error, ...(errorCode ? { errorCode } : {}) };
 }
 
-/** §5: turn a strict Verdict into the engine's failure shape (rule included in the message). */
+/** §5: turn a strict Verdict into the engine's failure shape (the rule stays a separate field). */
 function verdictFailure(verdict: Extract<Verdict, { ok: false }>): EngineResult {
-  const suffix = [verdict.rule ? `rule ${verdict.rule}` : "", verdict.detail ?? ""].filter(Boolean).join(" — ");
   return {
-    ...failure(suffix ? `${verdict.code}: ${suffix}` : verdict.code, verdict.code),
-    // R2-int: the realtime server forwards code + rule (+ detail) to the sender.
+    ...failure(verdict.detail ? `${verdict.code}: ${verdict.detail}` : verdict.code, verdict.code),
+    // R2-int: the realtime server forwards code + rule (+ detail) to the sender; user-facing
+    // surfaces render the rule id through `RuleRef` rather than baking the number into prose.
     ...(verdict.rule ? { rule: verdict.rule } : {}),
     ...(verdict.detail ? { detail: verdict.detail } : {}),
   };

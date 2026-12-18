@@ -23,8 +23,24 @@ export function ready(room: Room, cardId: string, step: RulesStepContext, player
 export function exhaust(room: Room, cardId: string, step: RulesStepContext): boolean {
   if (!interceptAction(room, step, { type: "exhaust", cardId })) return false;
   if (step.host.isExhausted(room, cardId) === true) return false;
+  const located = step.host.findCard(room, cardId);
   const changed = step.host.setExhausted(room, cardId, true);
-  if (changed) pushEvent(step.events, { type: "exhaust", cardId });
+  if (changed) {
+    // 383.2.c.3.b: carry the subject's last-known information so "when another unit becomes
+    // exhausted" still matches if the same resolution later kills/moves it.
+    pushEvent(step.events, {
+      type: "exhaust",
+      cardId,
+      ...(located
+        ? {
+            playerId: located.playerId,
+            zone: located.zone,
+            cardName: located.card.name,
+            data: { owner: located.card.ownerPlayerId ?? located.playerId },
+          }
+        : {}),
+    });
+  }
   return changed;
 }
 

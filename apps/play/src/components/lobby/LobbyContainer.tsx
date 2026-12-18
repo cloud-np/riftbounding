@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createTranslator } from "@rift/i18n";
-import type { ConstructedDeckRegistration, RoomSessionDoc } from "@rift/protocol";
+import type { BotDifficulty, ConstructedDeckRegistration, RoomSessionDoc } from "@rift/protocol";
 
 import "@/components/shell/hub-theme.css";
 
@@ -76,6 +76,7 @@ import type {
   SavedDeck,
 } from "./types";
 import { RoomShell } from "@/components/room/RoomShell";
+import { BotSetupDialog, type BotMatchChoice } from "./BotSetupDialog";
 
 const uiText = createTranslator("en");
 
@@ -208,6 +209,7 @@ export function LobbyContainer() {
 
   const [roomSession, setRoomSession] = useState<LobbyRoomSession | null>(null);
   const [roomBusy, setRoomBusy] = useState<"host" | "solo" | "join" | null>(null);
+  const [botSetupOpen, setBotSetupOpen] = useState(false);
   const [matchmakingClient, setMatchmakingClient] = useState<MatchmakingClient | null>(null);
   const matchmaking = useMatchmaking(matchmakingClient);
   const mmStatus = matchmaking.status.status;
@@ -789,7 +791,12 @@ export function LobbyContainer() {
   const createLobbyRoom = useCallback(
     async (
       roomMode: "multiplayer" | "single_player" | "solo_lab",
-      options: { opponent?: "bot"; rulesMode?: RulesMode } = {},
+      options: {
+        opponent?: "bot";
+        rulesMode?: RulesMode;
+        botDifficulty?: BotDifficulty;
+        opponentDecklist?: string;
+      } = {},
     ) => {
       if (!signedIn) {
         requireAuth(strings["sim.signInToPlay"]);
@@ -811,6 +818,8 @@ export function LobbyContainer() {
           gameVariant: variant,
           ...(options.opponent ? { opponent: options.opponent } : {}),
           ...(options.rulesMode ? { rulesMode: options.rulesMode } : {}),
+          ...(options.botDifficulty ? { botDifficulty: options.botDifficulty } : {}),
+          ...(options.opponentDecklist ? { opponentDecklist: options.opponentDecklist } : {}),
           ...(deck?.valid && deck.raw ? { decklist: deck.raw } : {}),
           ...(deckRegistration(format)
             ? { constructedDeckRegistration: deckRegistration(format) }
@@ -859,7 +868,16 @@ export function LobbyContainer() {
     void createLobbyRoom("single_player");
   };
   const handleBotRoom = () => {
-    void createLobbyRoom("single_player", { opponent: "bot", rulesMode: "strict" });
+    setBotSetupOpen(true);
+  };
+  const startBotMatch = (choice: BotMatchChoice) => {
+    setBotSetupOpen(false);
+    void createLobbyRoom("single_player", {
+      opponent: "bot",
+      rulesMode: "strict",
+      botDifficulty: choice.difficulty,
+      opponentDecklist: choice.deck.decklist,
+    });
   };
 
   const handleJoin = async (codeOverride?: string) => {
@@ -1450,6 +1468,12 @@ export function LobbyContainer() {
         initialMode={accountMode}
       />
 
+      <BotSetupDialog
+        open={botSetupOpen}
+        busy={roomBusy === "solo"}
+        onClose={() => setBotSetupOpen(false)}
+        onStart={startBotMatch}
+      />
       <DeckImportDialog
         open={importOpen}
         mode={importMode}

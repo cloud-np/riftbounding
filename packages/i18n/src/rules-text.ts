@@ -9,9 +9,15 @@
  *   rules.prompt.<promptKey>           the `Prompt.promptKey` values the engine emits
  *   rules.ui.<label>                   buttons/labels of the strict board UI
  *
+ * Rule numbers are data, never prose: structured surfaces render `RuleRef` (excerpt + link +
+ * tooltip) and plain-text-only surfaces (native `title`/aria labels) use
+ * `rulesReasonText()`'s "short excerpt (rule 811.1.b)" form.
+ *
  * fr/ko/zh-CN have no entries yet; `createTranslator` falls back to English for missing keys,
  * exactly like every other untranslated key.
  */
+
+import { lookupRuleReference } from "@rift/rules/reference";
 
 import type { MessageParams, Translator } from "./translator";
 
@@ -26,18 +32,58 @@ export interface PromptTitleInput {
   } | null;
 }
 
-/** §5: the sentence for a rejection code, optionally followed by its rule (`… (rule 312)`). */
-export function rulesReasonText(t: Translator, code: string, rule?: string | null): string {
+/** A reason sentence with its rule id kept as data (for inline `RuleRef` rendering). */
+export interface RulesReasonParts {
+  text: string;
+  rule?: string;
+}
+
+/** A rejection sentence (reason + engine detail) with its rule id kept as data. */
+export type RulesRejectionParts = RulesReasonParts;
+
+/** Plain-text form of one rule reference: `"short excerpt (rule 811.1.b)"`. */
+export function ruleReferencePlainText(t: Translator, rule: string): string {
+  const reference = lookupRuleReference(rule);
+  if (!reference) {
+    return (
+      t("rules.ui.reasonWithRule", { reason: "", rule })?.replace(/^\s+/u, "") || `(rule ${rule})`
+    );
+  }
+  return (
+    t("rules.ui.rulePlain", { excerpt: reference.excerpt, rule }) ??
+    `${reference.excerpt} (rule ${rule})`
+  );
+}
+
+/** §5: the reason sentence, with the rule kept separate so a caller can render a `RuleRef`. */
+export function rulesReasonParts(
+  t: Translator,
+  code: string,
+  rule?: string | null,
+): RulesReasonParts {
   const reason = t(`rules.reason.${code}`) ?? t("rules.reason.unknown") ?? code;
-  if (!rule) return reason;
-  return t("rules.ui.reasonWithRule", { reason, rule }) ?? `${reason} (rule ${rule})`;
+  return rule ? { text: reason, rule } : { text: reason };
+}
+
+/**
+ * §5 plain-text rejection reason (native titles / aria labels): the sentence plus the rule's
+ * short excerpt and number, e.g. "You don't have priority. At any given time, up to one player
+ * has Priority (rule 312)".
+ */
+export function rulesReasonText(t: Translator, code: string, rule?: string | null): string {
+  const parts = rulesReasonParts(t, code, rule);
+  if (!parts.rule) return parts.text;
+  return `${parts.text} ${ruleReferencePlainText(t, parts.rule)}`;
 }
 
 /**
  * Turns an engine rejection `detail` (written for logs: ids, lower-case) into a sentence a player can
  * read: ids become names through `nameOf`, the first letter is capitalised, a full stop is added.
  */
-export function plainRuleDetail(detail: string, nameOf?: (token: string) => string | undefined): string {
+export function plainRuleDetail(
+  detail: string,
+  nameOf?: (token: string) => string | undefined,
+): string {
   let text = detail.trim();
   if (!text) return "";
   if (nameOf) {
@@ -47,22 +93,32 @@ export function plainRuleDetail(detail: string, nameOf?: (token: string) => stri
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
+/** §5 rejection parts: reason + plain-language detail, with the rule kept as data. */
+export function rulesRejectionParts(
+  t: Translator,
+  rejection: { code: string; rule?: string | null; detail?: string | null },
+  nameOf?: (token: string) => string | undefined,
+): RulesRejectionParts {
+  const parts = rulesReasonParts(t, rejection.code, rejection.rule);
+  const detail = rejection.detail ? plainRuleDetail(rejection.detail, nameOf) : "";
+  return detail ? { ...parts, text: `${parts.text} ${detail}` } : parts;
+}
+
 /**
- * §5 rejection toast: the reason sentence, then the engine's `detail` in plain language, then the
- * rule — e.g. "That choice isn't allowed. Sand Soldier must be assigned lethal damage (3) before
- * any excess. (rule 467.2.c.3)". Without a detail this is exactly `rulesReasonText`.
+ * §5 plain-text rejection (native titles / aria labels): the reason sentence, the engine's
+ * `detail` in plain language, then the rule's short excerpt and number — e.g. "That choice isn't
+ * allowed. Sand Soldier must be assigned lethal damage (3) before any excess. Units must have
+ * lethal damage assigned to them in full before damage is assigned to a different Unit
+ * (rule 467.2.c.3)".
  */
 export function rulesRejectionText(
   t: Translator,
   rejection: { code: string; rule?: string | null; detail?: string | null },
   nameOf?: (token: string) => string | undefined,
 ): string {
-  const detail = rejection.detail ? plainRuleDetail(rejection.detail, nameOf) : "";
-  if (!detail) return rulesReasonText(t, rejection.code, rejection.rule);
-  const reason = t(`rules.reason.${rejection.code}`) ?? t("rules.reason.unknown") ?? rejection.code;
-  const withDetail = `${reason} ${detail}`;
-  if (!rejection.rule) return withDetail;
-  return `${withDetail} (rule ${rejection.rule})`;
+  const parts = rulesRejectionParts(t, rejection, nameOf);
+  if (!parts.rule) return parts.text;
+  return `${parts.text} ${ruleReferencePlainText(t, parts.rule)}`;
 }
 
 /** 411.2: the label for a `Prompt.data.reason`, or null for an unknown/absent reason. */

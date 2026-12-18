@@ -1,5 +1,6 @@
 "use client";
 
+import { ChainStackOverlay } from "../chain/ChainStackOverlay";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -8,6 +9,7 @@ import type { GameVariant, Room, RoomPlayer } from "@rift/protocol";
 import type { CardEventHandler } from "../card/types";
 import { ActionDock, type ArmedCounter } from "../dock";
 import { useBoardInteractionOptional } from "../interaction/context";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 import { useLocalGameSettings } from "../settings/settings-values";
 import {
   computeBoardLayout,
@@ -35,8 +37,6 @@ import { IdentityRail, ScoreTrack } from "./ScoreTrack";
 import { OpponentPhaseIndicator, PhaseIndicator } from "./TurnControls";
 import { SidebarLayoutContext, useSidebarLayoutState } from "../sidebar/sidebar-layout";
 import { PanelLeftOpenIcon } from "../header/icons";
-import { RoomActionBar } from "../header/RoomActionBar";
-import { canStartNextGame } from "../header/room-actions";
 
 const VARIANT_VICTORY_SCORE: Record<GameVariant, number> = {
   duel: 8,
@@ -561,29 +561,14 @@ export function GameBoardView({
                 >
                   <PanelLeftOpenIcon className="h-[0.9rem] w-[0.9rem]" />
                 </button>
-                {interaction ? (
-                  <div className="hud-glass-panel w-[13rem] max-w-[calc(100vw-1rem)] p-[0.22rem]">
-                    <RoomActionBar
-                      state={state}
-                      viewerId={viewerId}
-                      controlledPlayerIds={interaction.slotProps.controlledPlayerIds}
-                      dispatch={interaction.slotProps.dispatch}
-                      onSwitchSeat={interaction.slotProps.onSwitchSeat}
-                      onNextGame={interaction.slotProps.onNextGame}
-                      onLeaveRoom={interaction.slotProps.onLeaveRoom}
-                      onReturnToLobby={interaction.slotProps.onReturnToLobby}
-                      canNextGame={canStartNextGame({
-                        room: state,
-                        expectedPlayers: state.players.length,
-                      })}
-                      showLeave={state.phase !== "lobby"}
-                    />
-                  </div>
-                ) : null}
               </div>
             ) : null}
+            {/* Side panel hidden: the chain is shown large on the board (MTG Arena stack). */}
+            {sidebarCollapsed && interaction && state.chainEntries.length > 0 ? (
+              <ChainStackOverlay {...interaction.slotProps} />
+            ) : null}
 
-            {interaction ? (
+            {SHOW_MANUAL_CONTROLS && interaction ? (
               <div
                 data-board-action-dock="true"
                 className="pointer-events-none absolute bottom-[0.35rem] right-[calc(var(--chain-lane-width)+0.55rem)] z-150 flex items-end justify-end"

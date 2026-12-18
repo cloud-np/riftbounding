@@ -81,6 +81,8 @@ export interface Selector {
   controller?: "self" | "opponent" | "any" | "all" | PlayerSelector;
   owner?: PlayerSelector;
   cardType?: CardTypeName;
+  /** 134.1: restrict to one of these Domains (e.g. "recycle a [Calm] rune"). */
+  domain?: RulesDomain | RulesDomain[];
   /** Card name (unique names are the script key, §6.1). */
   name?: string;
   /** 143.1 / 185.2.c tag (catalog subtype, e.g. "Mech"); checked against the catalog by the registry integrity test. */

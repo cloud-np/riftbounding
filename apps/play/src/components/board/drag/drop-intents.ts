@@ -6,6 +6,7 @@
  * zone/owner/index and calls this function.
  */
 import type { CardInstance, Zone } from "@rift/protocol";
+import { hasHiddenKeyword } from "../card/keywords";
 import type { GameActionIntent } from "../slot-types";
 import type { DragKind, DragPayload } from "./drag-types";
 
@@ -275,6 +276,27 @@ export function buildDropIntent(input: DropIntentInput): GameActionIntent | null
 
   const targetCard = input.targetCard ?? null;
   const targetCardId = targetCardIdFor(input, cardId);
+  const battlefieldDrop = isBattlefieldDropZone(target);
+  // The original drop handler (`0xawjzm3yjpr1.js:36460-36490`) hides a [Hidden] spell or gear
+  // dropped from hand/champion onto a battlefield without needing a modifier (`hiddenDropKind`,
+  // `dN.c`); units stay a normal play there. Alt / the hide pocket forces Hide for any [Hidden]
+  // card. Keep this a plain move so the engine translates it to `rules_play { hide:true }`.
+  const hiddenDropKind =
+    (from === "hand" || from === "champion") && battlefieldDrop && hasHiddenKeyword(card)
+      ? isSpell(card)
+        ? "spell"
+        : isGear(card)
+          ? "gear"
+          : "unit"
+      : undefined;
+  const autoHide =
+    battlefieldDrop &&
+    (hiddenDropKind === "spell" ||
+      hiddenDropKind === "gear" ||
+      (!!hiddenDropKind && payload.hidden === true));
+  if (battlefieldDrop && input.asHidden === true) {
+    return move(from, target as Zone, cardId, input.toIndex, true);
+  }
   if (
     card &&
     isGear(card) &&
@@ -290,6 +312,12 @@ export function buildDropIntent(input: DropIntentInput): GameActionIntent | null
       ...(input.ability ? { ability: input.ability } : {}),
       ...(from === "hand" ? { asAttachment: true } : {}),
     } as GameActionIntent;
+  }
+
+  // The original auto-hide for a [Hidden] spell/gear comes after the gear-on-unit equip branch,
+  // so a Hidden gear dropped on a unit still attaches instead of hiding.
+  if (autoHide) {
+    return move(from, target as Zone, cardId, input.toIndex, true);
   }
 
   // Spells dragged out of the hand (or another playable zone) go onto the chain

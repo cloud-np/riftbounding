@@ -14,10 +14,12 @@
   },
   "dependencies": {
     "@cloud-np/auth": "workspace:*",
+    "@rift/ai": "workspace:*",
     "@rift/cards": "workspace:*",
     "@rift/engine": "workspace:*",
     "@rift/i18n": "workspace:*",
     "@rift/protocol": "workspace:*",
+    "@rift/rules": "workspace:*",
     "@rift/sync": "workspace:*",
     "@rive-app/react-canvas": "4.37.0",
     "clsx": "^2.1.1",

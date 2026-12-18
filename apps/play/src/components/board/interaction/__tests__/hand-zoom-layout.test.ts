@@ -5,19 +5,17 @@ import { computeHandZoomLayout } from "../HandZoomLayer";
 const vp = { width: 1600, height: 900 };
 
 describe("computeHandZoomLayout", () => {
-  it("is ~45% of viewport height and sits above the bottom edge", () => {
-    const l = computeHandZoomLayout({ left: 700, top: 780, width: 94, height: 126 }, vp);
-    expect(l.height).toBeGreaterThanOrEqual(360);
-    expect(l.height / vp.height).toBeLessThan(0.5);
-    expect(l.top + l.height).toBeLessThanOrEqual(vp.height);
+  it("keeps the lifted card at its slot, only moderately scaled", () => {
+    const l = computeHandZoomLayout({ left: 700, top: 760, width: 130, height: 181 }, vp, 1.35);
+    expect(l.width).toBeCloseTo(130 * 1.35);
+    expect(l.left + l.width / 2).toBeCloseTo(765);
   });
-  it("clamps inside the viewport at the left and right edges", () => {
-    const left = computeHandZoomLayout({ left: 0, top: 780, width: 94, height: 126 }, vp);
-    const right = computeHandZoomLayout({ left: 1506, top: 780, width: 94, height: 126 }, vp);
-    expect(left.left).toBeGreaterThanOrEqual(0);
-    expect(right.left + right.width).toBeLessThanOrEqual(vp.width);
+  it("puts the rules panel on the roomier side, inside the viewport", () => {
+    const left = computeHandZoomLayout({ left: 0, top: 760, width: 130, height: 181 }, vp, 1.35);
+    const right = computeHandZoomLayout({ left: 1470, top: 760, width: 130, height: 181 }, vp, 1.35);
     expect(left.rulesSide).toBe("right");
     expect(right.rulesSide).toBe("left");
     expect(right.rulesLeft).toBeGreaterThanOrEqual(0);
+    expect(left.rulesLeft + left.rulesW).toBeLessThanOrEqual(vp.width);
   });
 });

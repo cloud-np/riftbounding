@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
   transpilePackages: [
     "@cloud-np/auth",
     "@rift/protocol",
+    "@rift/ai",
+    "@rift/rules",
     "@rift/engine",
     "@rift/cards",
     "@rift/i18n",

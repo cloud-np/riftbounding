@@ -11,6 +11,7 @@
  *  - fetch/decode with 3 attempts, degradation back-off `[1000, 3000] ms`, 30s failure retry
  *  - 20-entry delivery log with outcomes (`started|muted|not_ready|suspended|unavailable|error|…`)
  *  - `preloadAll()`/`preload(key)`, `volumeScale()` from the settings store
+ *  - clone addition: synthesized showdown cues use the same mute/volume/autoplay policy
  */
 
 import { staticAssetUrl } from "./config";
@@ -23,14 +24,116 @@ export interface SoundVariant {
   volume?: number;
 }
 
+export interface SynthSound {
+  /** Schedule oscillators/envelopes on `context`, routed through `output` (already gain-scaled). */
+  render: (context: AudioContext, output: AudioNode) => void;
+}
+
 export interface SoundDefinition {
   variants: SoundVariant[];
+  /** Clone addition: synthesized cue used instead of file variants (showdown cues). */
+  synth?: SynthSound;
   volume: number;
   cooldownMs?: number;
   pitchVariation?: boolean;
 }
 
-/** SFX registry (module 608607) — keys, files, gains and extras verbatim. */
+function synthTone(
+  context: AudioContext,
+  output: AudioNode,
+  options: {
+    type: OscillatorType;
+    fromHz: number;
+    toHz?: number;
+    duration: number;
+    peak: number;
+    delay?: number;
+    attack?: number;
+  },
+): void {
+  const start = context.currentTime + (options.delay ?? 0);
+  const end = start + options.duration;
+  const oscillator = context.createOscillator();
+  const envelope = context.createGain();
+  oscillator.type = options.type;
+  oscillator.frequency.setValueAtTime(Math.max(1, options.fromHz), start);
+  oscillator.frequency.exponentialRampToValueAtTime(
+    Math.max(1, options.toHz ?? options.fromHz),
+    end,
+  );
+  const attack = Math.max(0.001, options.attack ?? 0.012);
+  envelope.gain.setValueAtTime(0.0001, start);
+  envelope.gain.exponentialRampToValueAtTime(
+    Math.max(0.0001, options.peak),
+    start + Math.min(attack, options.duration),
+  );
+  envelope.gain.exponentialRampToValueAtTime(0.0001, end);
+  oscillator.connect(envelope);
+  envelope.connect(output);
+  oscillator.start(start);
+  oscillator.stop(end + 0.02);
+}
+
+/** Rising call-to-arms when a showdown opens. */
+function renderShowdownBegin(context: AudioContext, output: AudioNode): void {
+  synthTone(context, output, {
+    type: "sawtooth",
+    fromHz: 130.81,
+    toHz: 196,
+    duration: 0.32,
+    peak: 0.26,
+    attack: 0.02,
+  });
+  synthTone(context, output, {
+    type: "triangle",
+    fromHz: 196,
+    toHz: 293.66,
+    duration: 0.28,
+    peak: 0.24,
+    delay: 0.055,
+    attack: 0.015,
+  });
+  synthTone(context, output, {
+    type: "sine",
+    fromHz: 587.33,
+    toHz: 880,
+    duration: 0.2,
+    peak: 0.16,
+    delay: 0.11,
+    attack: 0.01,
+  });
+}
+
+/** Low impact + release when combat damage / the conquer resolves. */
+function renderShowdownResolve(context: AudioContext, output: AudioNode): void {
+  synthTone(context, output, {
+    type: "sine",
+    fromHz: 150,
+    toHz: 55,
+    duration: 0.34,
+    peak: 0.42,
+    attack: 0.005,
+  });
+  synthTone(context, output, {
+    type: "square",
+    fromHz: 220,
+    toHz: 95,
+    duration: 0.16,
+    peak: 0.14,
+    attack: 0.003,
+  });
+  synthTone(context, output, {
+    type: "triangle",
+    fromHz: 880,
+    toHz: 440,
+    duration: 0.28,
+    peak: 0.16,
+    delay: 0.04,
+    attack: 0.006,
+  });
+}
+
+/** SFX registry (module 608607) — original entries verbatim; showdown cues are clone additions. */
 export const SOUND_CATALOG: Record<string, SoundDefinition> = {
   baron_nashor: { variants: [{ src: "baron_nashor.webm" }], volume: 0.12 },
   card_autopay: {
@@ -88,6 +191,21 @@ export const SOUND_CATALOG: Record<string, SoundDefinition> = {
     cooldownMs: 20,
   },
   ui_confirm: { variants: [{ src: "ui_confirm.webm" }], volume: 0.3 },
+  /** Clone addition: synthesized showdown cues (no external/copyrighted assets). */
+  showdown_begin: {
+    variants: [],
+    synth: { render: renderShowdownBegin },
+    volume: 0.2,
+    cooldownMs: 120,
+    pitchVariation: false,
+  },
+  showdown_resolve: {
+    variants: [],
+    synth: { render: renderShowdownResolve },
+    volume: 0.24,
+    cooldownMs: 120,
+    pitchVariation: false,
+  },
 };
 
 export type SfxKey = keyof typeof SOUND_CATALOG;
@@ -329,11 +447,15 @@ export class SoundEngine {
     return this.preloadPromise;
   }
 
-  /** `608607.y` — play a key. Returns whether a buffer started. */
+  /** `608607.y` — play a key. Returns whether a buffer/synth cue started. */
   play(key: string, options: SoundPlayOptions = {}): boolean {
     const definition = this.catalog[key];
     if (!definition) return false;
-    const fallbackAsset = definition.variants[0] ? soundPath(definition.variants[0].src) : "";
+    const fallbackAsset = definition.variants[0]
+      ? soundPath(definition.variants[0].src)
+      : definition.synth
+        ? `synth:${key}`
+        : "";
     const cooldownMs = options.cooldownMs ?? definition.cooldownMs ?? 0;
     const cooldownKey = options.cooldownKey ?? key;
     if (cooldownMs > 0 && this.now() - (this.cooldowns.get(cooldownKey) ?? 0) < cooldownMs) {
@@ -343,6 +465,9 @@ export class SoundEngine {
     if (scale <= 0) {
       this.record(fallbackAsset, "muted");
       return false;
+    }
+    if (definition.synth) {
+      return this.playSynth(definition, fallbackAsset, cooldownMs, cooldownKey, scale);
     }
     const variant = this.pickVariant(key);
     if (!variant) {
@@ -394,6 +519,48 @@ export class SoundEngine {
       return true;
     } catch {
       this.record(soundPath(variant.src), "error");
+      return false;
+    }
+  }
+
+  /** Synthesized cue: same mute/volume/autoplay policy as file-backed sounds. */
+  private playSynth(
+    definition: SoundDefinition,
+    asset: string,
+    cooldownMs: number,
+    cooldownKey: string,
+    scale: number,
+  ): boolean {
+    const synth = definition.synth;
+    if (!synth) return false;
+    const context = this.ensureContext();
+    if (!context) {
+      this.record(asset, "unavailable");
+      return false;
+    }
+    try {
+      const state = context.state as string;
+      if (state === "closed") {
+        this.record(asset, "unavailable");
+        return false;
+      }
+      if (state === "suspended" || state === "interrupted") {
+        const activation = typeof navigator === "undefined" ? undefined : navigator.userActivation;
+        if (activation && !activation.isActive) {
+          this.record(asset, "suspended");
+          return false;
+        }
+        void context.resume().catch(() => this.record(asset, "resume_failed"));
+      }
+      const output = context.createGain();
+      output.gain.value = Math.max(0, definition.volume * scale);
+      output.connect(context.destination);
+      synth.render(context, output);
+      this.record(asset, "started");
+      if (cooldownMs > 0) this.cooldowns.set(cooldownKey, this.now());
+      return true;
+    } catch {
+      this.record(asset, "error");
       return false;
     }
   }

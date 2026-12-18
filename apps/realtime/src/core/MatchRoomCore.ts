@@ -15,6 +15,8 @@
  */
 
 import type {
+  BotDifficulty,
+  RulesIntent,
   AuthFailureReason,
   CardInstance,
   ChainEntry,
@@ -55,7 +57,15 @@ import {
   rewindAllowedForRoom,
 } from "@rift/engine";
 import type { EngineSetupConfig } from "../engine-types";
-import { BOT_ACTION_CAP, botMayAct, botPlayerIds, nextBotIntent } from "./bot-driver";
+import {
+  BOT_ACTION_CAP,
+  BOT_DECISION_TIMEOUT_MS,
+  botDifficultyOf,
+  botMayAct,
+  botPlayerIds,
+  botRedactedView,
+  nextBotIntent,
+} from "./bot-driver";
 import { generateRoomCode, newId, normalizeRoomCode } from "./ids";
 import type {
   CoreClock,
@@ -144,6 +154,16 @@ export interface MatchRoomSerialized {
   globalGrantedPlayerIds: string[];
   authSubjectByPlayerId: Record<string, string>;
   controlledByAuthSubject: Record<string, string[]>;
+  /** Client-driven ("low") bot seat: the request awaiting the host's reply. */
+  pendingBotDecision?: PendingBotDecision | null;
+}
+
+/** A `bot_decision_request` sent to the host and not yet answered. */
+export interface PendingBotDecision {
+  botId: string;
+  requestId: string;
+  /** Wall-clock deadline (`clock.now()`) after which the server picks for the bot. */
+  deadline: number;
 }
 
 type CoreHttpResultAlias = CoreHttpResult;
@@ -213,6 +233,12 @@ export class MatchRoomCore {
   sequence = 0;
   gameplayLog: GameplayLogEntry[] = [];
   actionClockRaw: RawActionClock | null = null;
+  /** Client-driven bot seat: outstanding decision request (null = none). */
+  pendingBotDecision: PendingBotDecision | null = null;
+  /** Request id for which the server must pick (timeout/rejection/disconnect fallback). */
+  private botFallbackRequestId: string | null = null;
+  /** One-shot client-supplied intent applied by the next `driveBotSeats` step. */
+  private botIntentOverride: { botId: string; intent: RulesIntent } | null = null;
   spectators: Spectator[] = [];
   chatEntries: ChatEntry[] = [];
   judgeCalls: JudgeCallRecord[] = [];
@@ -267,6 +293,7 @@ export class MatchRoomCore {
     core.globalGrantedPlayerIds = data.globalGrantedPlayerIds ?? [];
     core.authSubjectByPlayerId = data.authSubjectByPlayerId ?? {};
     core.controlledByAuthSubject = data.controlledByAuthSubject ?? {};
+    core.pendingBotDecision = data.pendingBotDecision ?? null;
     return core;
   }
 
@@ -288,6 +315,7 @@ export class MatchRoomCore {
       globalGrantedPlayerIds: this.globalGrantedPlayerIds,
       authSubjectByPlayerId: this.authSubjectByPlayerId,
       controlledByAuthSubject: this.controlledByAuthSubject,
+      ...(this.pendingBotDecision ? { pendingBotDecision: this.pendingBotDecision } : {}),
     };
   }
 
@@ -331,6 +359,7 @@ export class MatchRoomCore {
           ...(seat.sealedRegistration ? { sealedRegistration: seat.sealedRegistration } : {}),
           ...(seat.isSoloOpponent ? { isSoloOpponent: true } : {}),
           ...(seat.isBot ? { isBot: true } : {}),
+          ...(seat.isBot && seat.botDifficulty ? { botDifficulty: seat.botDifficulty } : {}),
         } as RoomPlayer;
       });
     return {
@@ -374,6 +403,7 @@ export class MatchRoomCore {
         name: seat.name,
         joinedAt: seed.createdAt,
         ...(seat.isBot ? { isBot: true } : {}),
+        ...(seat.isBot && seat.botDifficulty ? { botDifficulty: seat.botDifficulty } : {}),
       }));
     return {
       roomCode: this.roomCode,
@@ -894,7 +924,7 @@ export class MatchRoomCore {
     });
   }
 
-  removeConnection(connectionId: string): void {
+  async removeConnection(connectionId: string): Promise<void> {
     const connection = this.connections.get(connectionId);
     if (!connection) return;
     this.connections.delete(connectionId);
@@ -904,6 +934,10 @@ export class MatchRoomCore {
       !this.playerHasConnection(connection.playerId)
     ) {
       this.broadcastPlayerPresence(connection.playerId, "offline");
+    }
+    // Client-driven bot: the host that was asked to decide is gone, so the server picks now.
+    if (this.pendingBotDecision && this.botDecisionTargets().length === 0) {
+      await this.expireBotDecision();
     }
   }
 
@@ -1165,6 +1199,12 @@ export class MatchRoomCore {
         this.sendSnapshot(connection);
       }
       this.broadcastShellSync();
+      // Client-driven bot: a (re)joining host gets the outstanding request again, or the bot is
+      // re-driven when the request was lost (Durable Object restart).
+      if (type !== "join_shell" && this.hasClientDrivenBot()) {
+        if (this.pendingBotDecision) this.sendBotDecisionRequest(this.pendingBotDecision);
+        else await this.driveBotSeats();
+      }
       return;
     }
 
@@ -1186,6 +1226,9 @@ export class MatchRoomCore {
         return;
       case "action_intent":
         await this.handleActionIntent(connection, message);
+        return;
+      case "bot_decision":
+        await this.handleBotDecision(connection, message);
         return;
       case "room_shell_action":
         await this.handleRoomShellAction(connection, message);
@@ -1801,6 +1844,7 @@ export class MatchRoomCore {
           ? { isSoloOpponent: true }
           : {}),
         ...(player.isBot ? { isBot: true } : {}),
+        ...(player.isBot && player.botDifficulty ? { botDifficulty: player.botDifficulty } : {}),
         ...(controlled.length > 1 ? { controlledPlayerIds: controlled } : {}),
       };
     });
@@ -2601,11 +2645,18 @@ export class MatchRoomCore {
     if (bots.length === 0) return;
     // Practice-vs-Bot rewind: hold the bot until the human submits the next action. The flag is
     // part of the room snapshot, so it survives a Durable Object restart.
-    if (this.room.botPause) return;
+    if (this.room.botPause) {
+      this.pendingBotDecision = null;
+      return;
+    }
     for (let step = 0; step < BOT_ACTION_CAP; step += 1) {
-      if (this.room.phase !== "in_game" || this.room.gameOutcome) return;
+      if (this.room.phase !== "in_game" || this.room.gameOutcome) {
+        this.pendingBotDecision = null;
+        return;
+      }
       let botId: string | null = null;
       let intent: ReturnType<typeof nextBotIntent> = null;
+      let usingClientIntent = false;
       for (const candidate of bots) {
         let next: ReturnType<typeof nextBotIntent> = null;
         try {
@@ -2625,6 +2676,27 @@ export class MatchRoomCore {
           botId = candidate;
           intent = next;
           break;
+        }
+      }
+      if (botId && intent && botDifficultyOf(this.room, botId) === "low") {
+        // Client-driven seat: ask the human's device instead of picking here. `intent` (the
+        // server's random pick) stays as the fallback for timeout / rejection / no host.
+        const requestId = this.botRequestId(botId);
+        const override = this.botIntentOverride;
+        this.botIntentOverride = null;
+        if (override && override.botId === botId) {
+          intent = override.intent;
+          usingClientIntent = true;
+        } else if (this.botFallbackRequestId !== requestId && this.botDecisionTargets().length > 0) {
+          if (this.pendingBotDecision?.requestId !== requestId) {
+            this.pendingBotDecision = {
+              botId,
+              requestId,
+              deadline: this.deps.clock.now() + BOT_DECISION_TIMEOUT_MS,
+            };
+            this.sendBotDecisionRequest(this.pendingBotDecision);
+          }
+          return;
         }
       }
       if (!botId || !intent) {
@@ -2659,6 +2731,10 @@ export class MatchRoomCore {
           intent: intent.type,
           detail: error instanceof Error ? error.message : String(error),
         });
+        if (usingClientIntent) {
+          this.botFallbackRequestId = this.botRequestId(botId);
+          continue;
+        }
         return;
       }
       if (!result.ok) {
@@ -2668,6 +2744,11 @@ export class MatchRoomCore {
           intent: intent.type,
           detail: result.error,
         });
+        if (usingClientIntent) {
+          // Rejected client decision: the server picks for this request instead.
+          this.botFallbackRequestId = this.botRequestId(botId);
+          continue;
+        }
         return;
       }
       const nextRoom: Room = {
@@ -2676,6 +2757,14 @@ export class MatchRoomCore {
         updatedAt: this.deps.clock.now(),
       };
       if (!runeMultisetsPreserved(previousRoom, nextRoom)) {
+        if (usingClientIntent) {
+          this.logBotIssue("action", botId, {
+            code: "rune_multiset_changed",
+            intent: intent.type,
+          });
+          this.botFallbackRequestId = this.botRequestId(botId);
+          continue;
+        }
         this.logBotIssue("action", botId, {
           code: "rune_multiset_changed",
           intent: intent.type,
@@ -2684,6 +2773,10 @@ export class MatchRoomCore {
       }
       if (JSON.stringify(previousRoom) === JSON.stringify(nextRoom)) {
         this.logBotIssue("action", botId, { code: "no_progress", intent: intent.type });
+        if (usingClientIntent) {
+          this.botFallbackRequestId = this.botRequestId(botId);
+          continue;
+        }
         return;
       }
       const nextLog = [...previousLog, ...(result.log ?? [])];
@@ -2712,6 +2805,100 @@ export class MatchRoomCore {
       );
     }
     this.logBotIssue("action", bots[0] ?? "bot", { code: "action_cap", detail: `${BOT_ACTION_CAP}` });
+  }
+
+  /* ------------------------------------------------------------------ client-driven bot ("low") */
+
+  /** Human seat that receives decision requests: the lowest-seat active non-bot player. */
+  private botHostId(): string | null {
+    return (
+      this.sessionDoc.players
+        .filter((player) => !player.isBot && !player.leftAt)
+        .slice()
+        .sort((a, b) => a.seat - b.seat)[0]?.id ?? null
+    );
+  }
+
+  /** Live player connections of the host (empty when the host is offline). */
+  private botDecisionTargets(): ConnectionState[] {
+    const hostId = this.botHostId();
+    if (!hostId) return [];
+    return [...this.connections.values()].filter(
+      (connection) =>
+        connection.viewerRole === "player" &&
+        connection.playerId === hostId &&
+        (connection.joinedShell || connection.joinedGame),
+    );
+  }
+
+  private hasClientDrivenBot(): boolean {
+    return botPlayerIds(this.room).some((id) => botDifficultyOf(this.room, id) === "low");
+  }
+
+  /** Changes after every accepted action: bot id, accepted-action index and sequence. */
+  private botRequestId(botId: string): string {
+    return `${botId}:${this.room.actionCount ?? 0}:${this.sequence}`;
+  }
+
+  private sendBotDecisionRequest(pending: PendingBotDecision): void {
+    const view = botRedactedView(this.room, pending.botId);
+    for (const connection of this.botDecisionTargets()) {
+      this.send(connection.id, {
+        type: "bot_decision_request",
+        gameInstanceId: this.gameInstanceId,
+        botId: pending.botId,
+        requestId: pending.requestId,
+        difficulty: botDifficultyOf(this.room, pending.botId),
+        view,
+        timeoutMs: BOT_DECISION_TIMEOUT_MS,
+      });
+    }
+  }
+
+  /** Reply to a `bot_decision_request`. Stale, duplicate or foreign replies are ignored. */
+  private async handleBotDecision(
+    connection: ConnectionState,
+    message: Record<string, unknown>,
+  ): Promise<void> {
+    const pending = this.pendingBotDecision;
+    if (!pending) return;
+    if (connection.viewerRole !== "player" || connection.playerId !== this.botHostId()) return;
+    if (message.botId !== pending.botId || message.requestId !== pending.requestId) return;
+    if (pending.requestId !== this.botRequestId(pending.botId)) return;
+    this.pendingBotDecision = null;
+    const intent = message.intent;
+    if (
+      typeof intent === "object" &&
+      intent !== null &&
+      !Array.isArray(intent) &&
+      typeof (intent as { type?: unknown }).type === "string"
+    ) {
+      this.botIntentOverride = { botId: pending.botId, intent: intent as RulesIntent };
+    } else {
+      this.botFallbackRequestId = pending.requestId;
+    }
+    await this.driveBotSeats();
+    this.botIntentOverride = null;
+  }
+
+  /** Server fallback: stop waiting for the client and pick with the random picker. */
+  private async expireBotDecision(): Promise<void> {
+    const pending = this.pendingBotDecision;
+    if (!pending) return;
+    this.pendingBotDecision = null;
+    this.botFallbackRequestId = pending.requestId;
+    await this.driveBotSeats();
+  }
+
+  /** Alarm hook: when the pending decision has timed out the server picks for the bot. */
+  async checkBotDecisionTimeout(): Promise<void> {
+    const pending = this.pendingBotDecision;
+    if (pending && this.deps.clock.now() >= pending.deadline) await this.expireBotDecision();
+  }
+
+  /** Next time `checkBotDecisionTimeout` must run (Durable Object alarm), or null. */
+  nextBotAlarmAt(): number | null {
+    return this.pendingBotDecision?.deadline ?? null;
   }
 
   private logBotIssue(
@@ -2825,7 +3012,10 @@ export class MatchRoomCore {
     // the live room (and snapshots) keep the public marker.
     for (const player of state.players) {
       const seat = active.find((candidate) => candidate.id === player.id);
-      if (seat?.isBot) player.isBot = true;
+      if (seat?.isBot) {
+        player.isBot = true;
+        if (seat.botDifficulty) player.botDifficulty = seat.botDifficulty;
+      }
     }
     const room: Room = {
       ...state,

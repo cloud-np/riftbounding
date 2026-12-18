@@ -57,7 +57,7 @@ describe("[467.2.c.4] the owner's Sand Soldier / Recruit case", () => {
     const draft = { sand: 0, recruit: 3 };
     expect(validateDraft(targets, 3, draft).ok).toBe(false);
     expect(assignmentHint(targets, 3, draft, nameOf)).toBe(
-      "Recruit already has lethal damage (1). The rest must go to Sand Soldier (rule 467.2.c.4).",
+      "Recruit already has lethal damage (1). The rest must go to Sand Soldier [[rule:467.2.c.4]].",
     );
   });
   it("allows Recruit 1 + Sand Soldier 2 and Sand Soldier 3", () => {

@@ -6,19 +6,15 @@ import { AnimatePresence, motion } from "framer-motion";
 
 import { createTranslator } from "@rift/i18n";
 import type { ChainEntry } from "@rift/protocol";
-import { strictWhoMayAct } from "@rift/engine";
 
 import type { BoardSlotProps } from "../slot-types";
 import {
-  promptForClient,
   strictChainStatus,
 } from "../strict/strict-model";
 import { ChainEntryCard } from "./ChainEntryCard";
+import { useChainControls } from "./useChainControls";
 import {
-  chainControlIntent,
-  chainDisplayEntry,
   chainPriority,
-  chainResolveDestination,
   prioritySummary,
   readBoardCardDrag,
 } from "./chain-utils";
@@ -52,27 +48,23 @@ export function ChainSlot({
   const [collapsed, setCollapsed] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const rootRef = useRef<HTMLElement | null>(null);
-  const priority = useMemo(() => chainPriority(state, viewerId, mode), [state, viewerId, mode]);
-  const entries = useMemo(
-    () => state.chainEntries.map((entry) => chainDisplayEntry(entry, state)),
-    [state],
+  const {
+    priority,
+    entries,
+    top,
+    strictRoom,
+    strictWho,
+    strictPrompt,
+    promptPending,
+    canResolveAsOwner,
+    canResolve,
+    canApprove,
+    resolve,
+    approve,
+  } = useChainControls(
+    { state, viewerId, controlledPlayerIds, dispatch, dispatchAs, mode },
+    { shortcuts: true },
   );
-  const top = entries[0] ?? null;
-  const ownerId = top?.byPlayerId ?? null;
-  const strictRoom = state.rulesMode === "strict" && state.phase === "in_game" && !!state.rules;
-  const strictWho = useMemo(
-    () => (strictRoom ? strictWhoMayAct(state) : null),
-    [state, strictRoom],
-  );
-  const strictPrompt = useMemo(
-    () => (strictRoom ? promptForClient(state, controlledPlayerIds) : null),
-    [state, controlledPlayerIds, strictRoom],
-  );
-  const promptPending = !!strictPrompt;
-  const canResolveAsOwner =
-    mode !== "multiplayer" && !!ownerId && controlledPlayerIds.includes(ownerId);
-  const canResolve = (priority.canResolve || canResolveAsOwner) && !promptPending;
-  const canApprove = priority.canApprove && !promptPending;
   const showResolveRow = !embedded || !(priority.viewerIsOwner || canResolveAsOwner);
   const queuedExtraTurns = new Set(
     (state.pendingExtraTurns ?? []).map((item) => item.sourceEntryId),
@@ -106,37 +98,6 @@ export function ChainSlot({
     return `${value.toFixed(3)}rem`;
   }, [laneWidthRem]);
 
-  const resolve = useCallback(
-    (entry: ChainEntry) => {
-      if (!canResolve) return;
-      const intent = chainControlIntent(state, {
-        type: "chain_resolve" as const,
-        entryId: entry.id,
-        to: chainResolveDestination(entry),
-      });
-      if (entry.byPlayerId !== viewerId && canResolveAsOwner && dispatchAs) {
-        dispatchAs(entry.byPlayerId, intent);
-      } else {
-        dispatch(intent);
-      }
-    },
-    [canResolve, canResolveAsOwner, dispatch, dispatchAs, viewerId, state],
-  );
-
-  const approve = useCallback(
-    (entry: ChainEntry) => {
-      if (!priority.viewerIsParticipant) return;
-      dispatch(
-        chainControlIntent(state, {
-          type: "chain_set_resolve_vote",
-          entryId: entry.id,
-          approved: !priority.viewerApproved,
-        }),
-      );
-    },
-    [dispatch, priority.viewerApproved, priority.viewerIsParticipant, state],
-  );
-
   const toggleRepeat = useCallback(
     (entry: ChainEntry, enabled: boolean) => {
       dispatch({ type: "chain_set_repeat", entryId: entry.id, enabled });
@@ -157,30 +118,6 @@ export function ChainSlot({
     },
     [dispatch],
   );
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        target.closest("input, textarea, select, [contenteditable='true']")
-      ) {
-        return;
-      }
-      if (!top) return;
-      const key = event.key.toLowerCase();
-      if (key === "s" && canResolve) {
-        event.preventDefault();
-        resolve(top);
-      } else if (key === "a" && canApprove) {
-        event.preventDefault();
-        approve(top);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [approve, canApprove, canResolve, resolve, top]);
 
   const sandboxSummary = prioritySummary(priority, t);
   const strictStatusText = strictRoom
@@ -401,40 +338,44 @@ export function ChainSlot({
         <span aria-hidden="true" className="row-start-3 col-start-1 h-[0.56rem]" />
       </div>
 
-      <div
-        className="relative z-3 min-h-0 flex-1 grid grid-rows-[minmax(0,1fr)] gap-[0.1rem] pt-[0.14rem]"
-        style={{ ["--chain-stack-height" as string]: stackHeight }}
-      >
-        <div className="min-h-0 pt-[1.02rem] flex items-end justify-center">
-          <div
-            data-chain-stack-stage="true"
-            className="relative w-full h-[var(--chain-stack-height)] max-w-[calc(var(--chain-lane-width)-0.3rem)] overflow-visible"
-            data-testid="chain-stack"
-          >
-            <AnimatePresence initial={false}>
-              {[...entries].reverse().map((entry, index) => {
-                const depth = entries.length - 1 - index;
-                return (
-                  <ChainEntryCard
-                    key={entry.id}
-                    entry={entry}
-                    depth={depth}
-                    laneWidthRem={laneWidthRem}
-                    cardSizeScale={1}
-                    isOwner={entry.byPlayerId === viewerId}
-                    queuedExtraTurn={queuedExtraTurns.has(entry.id)}
-                    {...(canResolve ? { onResolve: resolve } : {})}
-                    {...(priority.viewerIsParticipant ? { onApprove: approve } : {})}
-                    {...(strictRoom
-                      ? {}
-                      : { onToggleRepeat: toggleRepeat, onToggleFlow: toggleFlow, onToggleExtraTurn: toggleExtraTurn })}
-                  />
-                );
-              })}
-            </AnimatePresence>
+      {/* The side panel (embedded) must not duplicate the resolving card that the battlefield
+          already shows with its own approve/resolve control. Status + controls stay here. */}
+      {embedded ? null : (
+        <div
+          className="relative z-3 min-h-0 flex-1 grid grid-rows-[minmax(0,1fr)] gap-[0.1rem] pt-[0.14rem]"
+          style={{ ["--chain-stack-height" as string]: stackHeight }}
+        >
+          <div className="min-h-0 pt-[1.02rem] flex items-end justify-center">
+            <div
+              data-chain-stack-stage="true"
+              className="relative w-full h-[var(--chain-stack-height)] max-w-[calc(var(--chain-lane-width)-0.3rem)] overflow-visible"
+              data-testid="chain-stack"
+            >
+              <AnimatePresence initial={false}>
+                {[...entries].reverse().map((entry, index) => {
+                  const depth = entries.length - 1 - index;
+                  return (
+                    <ChainEntryCard
+                      key={entry.id}
+                      entry={entry}
+                      depth={depth}
+                      laneWidthRem={laneWidthRem}
+                      cardSizeScale={1}
+                      isOwner={entry.byPlayerId === viewerId}
+                      queuedExtraTurn={queuedExtraTurns.has(entry.id)}
+                      {...(canResolve ? { onResolve: resolve } : {})}
+                      {...(priority.viewerIsParticipant ? { onApprove: approve } : {})}
+                      {...(strictRoom
+                        ? {}
+                        : { onToggleRepeat: toggleRepeat, onToggleFlow: toggleFlow, onToggleExtraTurn: toggleExtraTurn })}
+                    />
+                  );
+                })}
+              </AnimatePresence>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {embedded ? null : (
         <div className="mt-auto flex items-center justify-between gap-[0.3rem] px-[0.34rem] py-[0.24rem] text-[0.54rem] uppercase tracking-[0.06em] text-[#91969f]">

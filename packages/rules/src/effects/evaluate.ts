@@ -59,6 +59,7 @@ import {
 import { hasUnitPresentAt, unitsPresentAt } from "../state/presence";
 import { keyedRegistry } from "../registry-table";
 import { upgradeLegacyCondition } from "../layers/legacy";
+import { cardDomains } from "../play/cost-model";
 
 /* ---------------------------------------------------------------- players */
 
@@ -301,6 +302,13 @@ export function matchesSelector(
   if (selector.cardType) {
     const type = typeOf(room, host, id) || (lki?.type ?? "");
     if (!typeMatches(type, selector.cardType)) return false;
+  }
+  if (selector.domain !== undefined) {
+    const wanted = (Array.isArray(selector.domain) ? selector.domain : [selector.domain]).map(
+      (domain) => domain.toLowerCase(),
+    );
+    const domains = cardDomains(host.cardInfo(room, id)).map((domain) => domain.toLowerCase());
+    if (!wanted.some((domain) => domains.includes(domain))) return false;
   }
   if (selector.name) {
     const name = nameOf(room, host, id) ?? lki?.name ?? null;

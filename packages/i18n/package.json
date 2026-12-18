@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@rift/cards": "workspace:*",
-    "@rift/protocol": "workspace:*"
+    "@rift/protocol": "workspace:*",
+    "@rift/rules": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

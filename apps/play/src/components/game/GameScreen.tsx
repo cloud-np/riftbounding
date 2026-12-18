@@ -14,11 +14,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { GameplayAction, Room, RoomPlayer, RoomSessionDoc } from "@rift/protocol";
 import { strictLegalIntents, strictWhoMayAct } from "@rift/engine";
-import { createTranslator, rulesRejectionText } from "@rift/i18n";
+import { createTranslator, rulesRejectionParts, type RulesRejectionParts } from "@rift/i18n";
 
 import { ChainSlot } from "@/components/board/chain";
 import { BoardInteractionProvider, HandSlot } from "@/components/board/interaction";
 import { OverlaysSlot, PromptsSlot } from "@/components/board/prompts";
+import { RuleRef } from "@/components/board/text/RuleRef";
 import type {
   BoardSlotProps,
   Dispatch,
@@ -40,6 +41,7 @@ import {
   STARTUP_RECOVERY_EXHAUSTED_MESSAGE,
   claimDisconnectWin,
   createNextGame,
+  createShowdownSoundTrigger,
   deriveActionSound,
   deriveBaronPitSound,
   deriveTurnStartSound,
@@ -60,6 +62,7 @@ import {
   usePresence,
   useRoomShell,
 } from "@/runtime";
+import { useBotDecisionDriver } from "@/runtime/ai/useBotDecisionDriver";
 
 import { actionClockTotals, formatElapsed } from "@/components/board/header/clock";
 import { nextGameAction } from "@/components/board/header/room-actions";
@@ -101,18 +104,21 @@ declare global {
 
 const rulesText = createTranslator("en");
 
-function errorText(error: unknown, room?: Parameters<typeof cardName>[0] | null): string {
+function errorText(
+  error: unknown,
+  room?: Parameters<typeof cardName>[0] | null,
+): RulesRejectionParts {
   // Strict rooms (§5): the server's ReasonCode + rule + the engine's plain-language detail.
   if (isRulesRejectionError(error)) {
     const detail = error.detail;
-    return rulesRejectionText(
+    return rulesRejectionParts(
       rulesText,
       { code: error.code, rule: error.rule, detail },
       room ? (id) => cardName(room, id) : undefined,
     );
   }
-  if (error instanceof Error && error.message.trim()) return error.message;
-  return "The action could not be completed.";
+  if (error instanceof Error && error.message.trim()) return { text: error.message };
+  return { text: "The action could not be completed." };
 }
 
 function battlefieldHint(
@@ -140,7 +146,7 @@ export function GameScreen({ room: roomParam, gameInstanceId, playerId, viewer }
   const router = useRouter();
   const [session, setSession] = useState<GameSession | null>(null);
   const [booted, setBooted] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<RulesRejectionParts | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const lastNoticeLogRef = useRef<string | null>(null);
   const [viewerId, setViewerId] = useState<string | null>(null);
@@ -181,6 +187,8 @@ export function GameScreen({ room: roomParam, gameInstanceId, playerId, viewer }
   );
 
   const runtime = useMatchRuntime(runtimeInput);
+  // Practice bots on "low" difficulty compute their moves on this device (Web Worker).
+  useBotDecisionDriver(runtime);
   const shell = useRoomShell(runtime);
   const room = useGameState(runtime, (state) => state);
   const [resultDialogOpen, setResultDialogOpen] = useState(false);
@@ -389,10 +397,14 @@ export function GameScreen({ room: roomParam, gameInstanceId, playerId, viewer }
   /* ---------------------------------------------------------------- sounds */
 
   const previousRoomRef = useRef<Room | null>(null);
+  const showdownSoundTriggerRef = useRef(createShowdownSoundTrigger());
   useEffect(() => {
     if (!room) return;
     const previous = previousRoomRef.current;
     if (previous) {
+      for (const cue of showdownSoundTriggerRef.current.update(previous, room)) {
+        soundEngine.play(cue.key);
+      }
       const turnSound = deriveTurnStartSound(previous, room);
       if (turnSound) soundEngine.play(turnSound);
       const baronSound = deriveBaronPitSound(previous, room);
@@ -617,8 +629,7 @@ export function GameScreen({ room: roomParam, gameInstanceId, playerId, viewer }
       room.players.find((player) => player.id === effectiveViewerId) ?? room.players[0];
     const opponent = room.players.find((player) => player.id !== viewerPlayer?.id);
     // Strict rooms: the board's turn button follows `legalIntents.canEndTurn` (312/316).
-    const strict =
-      room.rulesMode === "strict" && room.phase === "in_game" && !!room.rules;
+    const strict = room.rulesMode === "strict" && room.phase === "in_game" && !!room.rules;
     const strictLegal =
       strict && viewerPlayer
         ? strictLegalIntents(
@@ -875,7 +886,12 @@ export function GameScreen({ room: roomParam, gameInstanceId, playerId, viewer }
           role="alert"
           className="absolute inset-x-0 top-28 z-50 mx-auto flex w-fit max-w-[92vw] items-center gap-3 rounded-md border border-[rgba(242,138,138,0.4)] bg-[rgba(52,18,24,0.94)] px-3 py-2 text-[0.72rem] text-[#ffd5d5] shadow-lg"
         >
-          <span>{actionError}</span>
+          <span>{actionError.text}</span>
+          {actionError.rule ? (
+            <span className="min-w-0 text-[0.68rem] opacity-90">
+              <RuleRef ruleId={actionError.rule} />
+            </span>
+          ) : null}
           <button
             type="button"
             className="underline underline-offset-2"

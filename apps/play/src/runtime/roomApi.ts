@@ -25,6 +25,7 @@ import type {
   ReturnToLobbyResponse,
   RoomApiError as RoomApiErrorBody,
   RoomPhase,
+  BotDifficulty,
   RulesMode,
   StrictReproFile,
   TakeSeatResponse,
@@ -242,6 +243,10 @@ export interface CreateRoomRequest {
   opponent?: "bot";
   /** Strict-rules lobby toggle seed (bot rooms force strict server-side). */
   rulesMode?: RulesMode;
+  /** Bot rooms: practice-bot difficulty (default "random"). "low" is decided on this device. */
+  botDifficulty?: BotDifficulty;
+  /** Bot rooms: decklist the bot seat plays (default: the host's deck). */
+  opponentDecklist?: string;
   decklist?: string;
   constructedDeckRegistration?: ConstructedDeckRegistration;
   sealedRegistration?: unknown;

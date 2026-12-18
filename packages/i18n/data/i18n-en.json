@@ -5551,6 +5551,22 @@
    "botBadge": "Bot",
    "practiceVsBot": "Practice vs Bot",
    "practiceVsBotCreated": "Practice vs Bot room created.",
+   "botSetupTitle": "Practice vs Bot",
+   "botSetupSubtitle": "Choose how the bot plays and which deck it brings.",
+   "botDifficulty": "Difficulty",
+   "botDifficultyRandom": "Random",
+   "botDifficultyLow": "Low",
+   "botDifficultyMedium": "Medium",
+   "botDifficultyHigh": "High",
+   "botDifficultyRandomHint": "Picks a random legal action. Runs on the server.",
+   "botDifficultyLowHint": "Thinks a few moves ahead and goes for conquers. Runs on your device.",
+   "botDifficultyPlaceholderHint": "Not built yet: plays like Random for now.",
+   "botOpponentDeck": "Opponent deck",
+   "botDeckProvingGrounds": "Proving Grounds",
+   "botDeckMeta": "Top meta decks",
+   "botDeckRandomPick": "Random deck",
+   "botDeckSource": "Source",
+   "startBotMatch": "Start match",
    "invite": "Invite",
    "lobbyChat": "Lobby Chat",
    "lobbyChatMessage": "Lobby chat message",
@@ -8148,6 +8164,8 @@
     "chooseDestination": "Choose a destination",
     "chooseDiscard": "Choose cards to discard",
     "chooseRecycle": "Choose cards to recycle",
+    "chooseRuneToRecycle": "Choose a rune to recycle",
+    "chooseRunesToRecycle": "Choose runes to recycle",
     "chooseSearch": "Choose a card you found",
     "predictRecycle": "Predict: choose cards to recycle",
     "orderTriggers": "Order your triggered abilities",
@@ -8319,6 +8337,19 @@
     "hidePocket": "Hide (facedown)",
     "hideCost": "Cost: [A]",
     "hideDropHint": "Drop here to hide; or hold Alt while dropping on the battlefield",
+    "hideHere": "Hide here",
+    "hideTooltip": "Hidden — pay [A] to place this card facedown at a battlefield you control. On a later turn, play it from there for [0].",
+    "hideNoBattlefield": "You don't control a battlefield that can hold a facedown card.",
+    "hideZoneFull": "The Facedown Zone at your battlefield is already full.",
+    "hideCannotPay": "You can't pay [A] to hide this card.",
+    "hideCostZero": "Cost: [0]",
+    "hideTargetPrompt": [
+     "Choose a battlefield to hide ",
+     [
+      "card"
+     ]
+    ],
+    "hideTargetHint": "Click a highlighted battlefield. Esc or right-click cancels.",
     "targetAimInstruction": "Choose a target: drag the arrow to a highlighted unit",
     "showdownAt": [
      "Showdown at ",
@@ -8377,6 +8408,16 @@
     "reasonWithRule": [
      [
       "reason"
+     ],
+     " (rule ",
+     [
+      "rule"
+     ],
+     ")"
+    ],
+    "rulePlain": [
+     [
+      "excerpt"
      ],
      " (rule ",
      [

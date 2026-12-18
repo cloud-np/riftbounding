@@ -184,6 +184,28 @@ function cardZoneKey(room: Room, cardId: string): string | null {
 }
 
 /**
+ * Runes in the Rune Area that answer this prompt, or an empty set when it is not a pure rune
+ * pick. A "recycle one of your runes" instruction opens a `choose-card` prompt whose options are
+ * exactly the eligible runes (domain-restricted choices already filtered by the engine); the
+ * board then lifts those runes instead of using the generic target-arrow presentation.
+ */
+export function promptRuneChoiceCardIds(room: Room, prompt: Prompt): ReadonlySet<string> {
+  if (!promptIsObjectPrompt(prompt)) return new Set<string>();
+  const options = (prompt.options ?? []).filter((option) => !option.disabled);
+  if (options.length === 0) return new Set<string>();
+  const ids = new Set<string>();
+  for (const option of options) {
+    const runeId = [option.cardId, option.objectId, option.id].find(
+      (id): id is string =>
+        typeof id === "string" && id.length > 0 && cardZoneKey(room, id) === "runeArea",
+    );
+    if (!runeId) return new Set<string>();
+    ids.add(runeId);
+  }
+  return ids;
+}
+
+/**
  * True when the prompt is answered by clicking the board: at least one option is a clickable
  * board card, board zone or player seat, and no option is a card inside a pile (deck, trash, …).
  * The prompt dialog is hidden while the board answers, so a single unclickable option would be

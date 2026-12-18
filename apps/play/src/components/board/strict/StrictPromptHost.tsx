@@ -72,6 +72,7 @@ export function StrictPromptHost({
           prompt={prompt}
           t={t}
           onAnswer={(intent) => send(intent, prompt.playerId)}
+          onCancel={() => send({ type: "rules_cancel", promptId: prompt.id }, prompt.playerId)}
         />
       ) : null}
     </>

@@ -33,6 +33,8 @@ export const MESSAGE_TYPES: ReadonlySet<string> = new Set([
   "spectator_roster_sync",
   "presence_update",
   "action_intent",
+  "bot_decision",
+  "bot_decision_request",
   "gameplay_action_noop_ack",
   "rewind_confirmation_state",
   "spectator_view_grant_update",
@@ -62,6 +64,7 @@ export const CLIENT_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   "room_shell_action",
   "presence_update",
   "action_intent",
+  "bot_decision",
   "spectator_view_grant_update",
   "ping",
   "pong",
@@ -680,6 +683,23 @@ export function isValidRealtimeMessage(value: unknown): value is RealtimeMessage
         optionalString(value, "actorPlayerId") &&
         optionalString(value, "clientActionId") &&
         typeof value.clientBaseSequence === "number"
+      );
+    case "bot_decision":
+      return (
+        hasString(value, "gameInstanceId") &&
+        hasString(value, "botId") &&
+        hasString(value, "requestId") &&
+        "intent" in value &&
+        (value.intent === null || isRecord(value.intent))
+      );
+    case "bot_decision_request":
+      return (
+        hasString(value, "gameInstanceId") &&
+        hasString(value, "botId") &&
+        hasString(value, "requestId") &&
+        hasString(value, "difficulty") &&
+        isRecord(value.view) &&
+        typeof value.timeoutMs === "number"
       );
     case "gameplay_action_noop_ack":
       return (

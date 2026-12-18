@@ -7,7 +7,13 @@ import { domainAsset, staticAsset } from "@/lib/assets";
 import { DomainSigil } from "../card/DomainSigil";
 import { SafeImg } from "../card/SafeImg";
 import { DOMAIN_PALETTES } from "../theme/domain-colors";
-import { parseRulesText, rulesSegmentsToPlain, type RulesDomain, type RulesSegment } from "./rules-tokens";
+import { RuleRef } from "./RuleRef";
+import {
+  parseRulesText,
+  rulesSegmentsToPlain,
+  type RulesDomain,
+  type RulesSegment,
+} from "./rules-tokens";
 
 const ICON_STYLE: CSSProperties = {
   width: "1.15em",
@@ -104,8 +110,15 @@ function EnergyBadge({ amount }: { amount: number }) {
       className="mx-[0.08em] inline-grid place-items-center rounded-full font-bold tabular-nums"
       style={{
         ...ICON_STYLE,
-        fontSize: "0.82em",
-        lineHeight: 1,
+        // The rules panels use a serif with old-style figures (a short, off-centre "1"); the badge
+        // always draws a centred lining digit in the UI sans.
+        fontFamily: "var(--font-inter), var(--font-geist-sans), system-ui, sans-serif",
+        fontVariantNumeric: "lining-nums tabular-nums",
+        fontStyle: "normal",
+        letterSpacing: 0,
+        fontSize: "0.8em",
+        lineHeight: "1.4375em",
+        textAlign: "center",
         color: "#fff6dc",
         background: "radial-gradient(circle at 35% 30%, #5c6a8c, #27304a 70%)",
         boxShadow: "inset 0 0 0 1px rgba(240,212,138,0.7), 0 1px 2px rgba(0,0,0,0.5)",
@@ -120,6 +133,8 @@ function Segment({ segment }: { segment: RulesSegment }) {
   switch (segment.kind) {
     case "text":
       return <>{segment.value}</>;
+    case "rule":
+      return <RuleRef ruleId={segment.ruleId} />;
     case "energy":
       return <EnergyBadge amount={segment.amount} />;
     case "domain":
@@ -132,7 +147,10 @@ function Segment({ segment }: { segment: RulesSegment }) {
       return <StaticIcon name="tap" label="Exhaust" kind="tap" />;
     case "keyword":
       return (
-        <strong data-rules-icon="keyword" className="font-semibold text-[var(--rb-gold-bright,#f0d48a)]">
+        <strong
+          data-rules-icon="keyword"
+          className="font-semibold text-[var(--rb-gold-bright,#f0d48a)]"
+        >
           {segment.value}
         </strong>
       );
@@ -150,7 +168,12 @@ export function RulesText({ text, className, style }: RulesTextProps) {
   const segments = useMemo(() => parseRulesText(text), [text]);
   if (segments.length === 0) return null;
   return (
-    <span className={className} style={style} data-rules-text="true" aria-label={rulesSegmentsToPlain(segments)}>
+    <span
+      className={className}
+      style={style}
+      data-rules-text="true"
+      aria-label={rulesSegmentsToPlain(segments)}
+    >
       {segments.map((segment, index) => (
         <Fragment key={index}>
           <Segment segment={segment} />

@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { Translator } from "@rift/i18n";
 import { promptTitle } from "@rift/i18n";
 import type { GameState, Prompt, WireAction } from "@rift/protocol";
 
+import { promptIsCancellable } from "../interaction/cancel";
+import { RuleRef } from "../text/RuleRef";
 import { RulesText } from "../text/RulesText";
 import { useAnimationLevel } from "../theme/motion";
 import { assignmentHint, canStepUp, validateDraft } from "./damage-assignment";
@@ -28,7 +30,6 @@ import {
 
 export const STRICT_SHELL_CLASS =
   "pointer-events-auto rounded-[0.32rem] border border-[rgba(193,210,235,0.42)] bg-[linear-gradient(160deg,rgba(31,49,75,0.97),rgba(16,28,46,0.98))] p-[0.42rem] shadow-[inset_0_1px_0_rgba(234,242,255,0.12),inset_3px_0_0_rgba(226,178,102,0.34),0_0_0_1px_rgba(5,12,25,0.46),0_8px_20px_rgba(2,8,20,0.44)]";
-
 
 /** Shared look of the readable prompt dialogs: near-black surface, gold accents, large type. */
 export const PROMPT_PRIMARY_BUTTON =
@@ -82,7 +83,9 @@ export function PromptDialogFrame({
         data-motion={level}
       >
         {badge ? (
-          <p className="m-0 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--rb-gold,#c8aa6e)]">{badge}</p>
+          <p className="m-0 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--rb-gold,#c8aa6e)]">
+            {badge}
+          </p>
         ) : null}
         <h2
           className="m-0 mt-1 text-[1.5rem] font-semibold leading-[1.25] text-[var(--rb-gold-bright,#f0d48a)]"
@@ -102,35 +105,107 @@ export interface StrictPromptDialogProps {
   t: Translator;
   /** Sends a `rules_choose` as the prompted seat. */
   onAnswer: (intent: WireAction) => void;
+  /** Withdraw an unpaid pending play (`rules_cancel`); only called when the prompt allows it. */
+  onCancel?: () => void;
 }
 
 /** 411.2 prompt dialog: options (single/multi/order), yes-no, and 467.2.c damage assignment. */
-export function StrictPromptDialog({ room, prompt, t, onAnswer }: StrictPromptDialogProps) {
+export function StrictPromptDialog({
+  room,
+  prompt,
+  t,
+  onAnswer,
+  onCancel,
+}: StrictPromptDialogProps) {
   const title = promptTitle(t, prompt);
   const assignment = damageAssignmentData(prompt);
+  const cancellable = promptIsCancellable(prompt);
+
+  // Esc / right-click on a dialog prompt withdraws an unpaid play. Forced decisions are never
+  // answered by cancellation (411.2: the decision must be made).
+  useEffect(() => {
+    if (!cancellable || !onCancel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" && event.key !== "Esc") return;
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      onCancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cancellable, onCancel]);
+
   return (
     <PromptDialogFrame
       title={<RulesText text={title} />}
       ariaLabel={title}
-      badge={`${t("rules.ui.strictBadge") ?? "Strict rules"}${prompt.rule ? ` · ${prompt.rule}` : ""}`}
+      badge={t("rules.ui.strictBadge") ?? "Strict rules"}
       testId="strict-prompt"
       wide={!!assignment}
       dataAttrs={{
         "data-prompt-kind": prompt.kind,
         "data-prompt-reason": typeof prompt.data?.reason === "string" ? prompt.data.reason : "",
+        "data-prompt-cancellable": cancellable ? "true" : undefined,
+        "data-prompt-rule": prompt.rule ?? undefined,
       }}
     >
-      {assignment ? (
-        <DamageAssignment room={room} prompt={prompt} t={t} onAnswer={onAnswer} data={assignment} />
-      ) : (
-        <OptionChoice room={room} prompt={prompt} t={t} onAnswer={onAnswer} />
-      )}
+      {prompt.rule ? (
+        <p
+          className="mt-2 mb-0 text-sm leading-[1.45] text-[var(--rb-text-dim,#a39d92)]"
+          data-testid="strict-prompt-rule"
+        >
+          <RuleRef ruleId={prompt.rule} />
+        </p>
+      ) : null}
+      <div
+        onContextMenu={
+          cancellable
+            ? (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onCancel?.();
+              }
+            : undefined
+        }
+      >
+        {assignment ? (
+          <DamageAssignment
+            room={room}
+            prompt={prompt}
+            t={t}
+            onAnswer={onAnswer}
+            data={assignment}
+          />
+        ) : (
+          <OptionChoice room={room} prompt={prompt} t={t} onAnswer={onAnswer} />
+        )}
+        {cancellable ? (
+          <div className="mt-4 flex justify-start">
+            <button
+              type="button"
+              className={PROMPT_SECONDARY_BUTTON}
+              data-testid="strict-prompt-cancel-play"
+              onClick={onCancel}
+            >
+              {t("rules.ui.cancel") ?? "Cancel play"}
+            </button>
+          </div>
+        ) : null}
+      </div>
     </PromptDialogFrame>
   );
 }
 
 /** Auto-pass "yes to all": remember this answer for identical prompts this turn. */
-function SimilarToggle({ t, checked, onChange }: { t: Translator; checked: boolean; onChange: (value: boolean) => void }) {
+function SimilarToggle({
+  t,
+  checked,
+  onChange,
+}: {
+  t: Translator;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
   return (
     <label
       className="flex cursor-pointer items-center gap-2 text-base text-[var(--rb-text-dim,#a39d92)]"
@@ -142,7 +217,9 @@ function SimilarToggle({ t, checked, onChange }: { t: Translator; checked: boole
         checked={checked}
         onChange={(event) => onChange(event.currentTarget.checked)}
       />
-      <span>{t("rules.ui.autoPass.applyToSimilar") ?? "Same answer for identical prompts this turn"}</span>
+      <span>
+        {t("rules.ui.autoPass.applyToSimilar") ?? "Same answer for identical prompts this turn"}
+      </span>
     </label>
   );
 }
@@ -161,7 +238,8 @@ function OptionChoice({ room, prompt, t, onAnswer }: StrictPromptDialogProps) {
       </p>
     );
   }
-  const columns = options.length === 2 || options.length === 4 ? "grid-cols-2 max-sm:grid-cols-1" : "grid-cols-1";
+  const columns =
+    options.length === 2 || options.length === 4 ? "grid-cols-2 max-sm:grid-cols-1" : "grid-cols-1";
   if (single) {
     // One click answers (yes-no, pick one battlefield / opponent / card).
     return (
@@ -172,9 +250,19 @@ function OptionChoice({ room, prompt, t, onAnswer }: StrictPromptDialogProps) {
               key={option.id}
               type="button"
               disabled={option.disabled}
-              className={index === 0 && prompt.kind === "yes-no" ? PROMPT_PRIMARY_BUTTON : PROMPT_SECONDARY_BUTTON}
+              className={
+                index === 0 && prompt.kind === "yes-no"
+                  ? PROMPT_PRIMARY_BUTTON
+                  : PROMPT_SECONDARY_BUTTON
+              }
               onClick={() =>
-                onAnswer(chooseIntent(prompt, selectionAnswer(prompt, [option.id]), allowsSimilar && similar))
+                onAnswer(
+                  chooseIntent(
+                    prompt,
+                    selectionAnswer(prompt, [option.id]),
+                    allowsSimilar && similar,
+                  ),
+                )
               }
             >
               <RulesText text={optionLabel(room, t, option)} />
@@ -214,7 +302,9 @@ function OptionChoice({ room, prompt, t, onAnswer }: StrictPromptDialogProps) {
           );
         })}
       </div>
-      {ordering && allowsSimilar ? <SimilarToggle t={t} checked={similar} onChange={setSimilar} /> : null}
+      {ordering && allowsSimilar ? (
+        <SimilarToggle t={t} checked={similar} onChange={setSimilar} />
+      ) : null}
       <div className="flex flex-wrap justify-end gap-3">
         {ordering ? (
           // 383.3.d: listing nothing keeps the detection order — one click instead of N.
@@ -222,7 +312,9 @@ function OptionChoice({ room, prompt, t, onAnswer }: StrictPromptDialogProps) {
             type="button"
             className={PROMPT_SECONDARY_BUTTON}
             data-testid="strict-prompt-default-order"
-            onClick={() => onAnswer(chooseIntent(prompt, selectionAnswer(prompt, []), allowsSimilar && similar))}
+            onClick={() =>
+              onAnswer(chooseIntent(prompt, selectionAnswer(prompt, []), allowsSimilar && similar))
+            }
           >
             {t("rules.ui.autoPass.defaultOrder") ?? "Default order"}
           </button>
@@ -232,7 +324,13 @@ function OptionChoice({ room, prompt, t, onAnswer }: StrictPromptDialogProps) {
           className={PROMPT_PRIMARY_BUTTON}
           disabled={!canSubmitSelection(prompt, selected)}
           onClick={() =>
-            onAnswer(chooseIntent(prompt, selectionAnswer(prompt, selected), ordering && allowsSimilar && similar))
+            onAnswer(
+              chooseIntent(
+                prompt,
+                selectionAnswer(prompt, selected),
+                ordering && allowsSimilar && similar,
+              ),
+            )
           }
         >
           {t("rules.ui.confirm") ?? "Confirm"}
@@ -252,7 +350,10 @@ function DamageAssignment({
   const [draft, setDraft] = useState<AssignmentDraft>(() => initialAssignment(data));
   const remaining = remainingDamage(data, draft);
   const nameOf = (id: string) => cardName(room, id);
-  const verdict = useMemo(() => validateDraft(data.targets, data.total, draft), [data.targets, data.total, draft]);
+  const verdict = useMemo(
+    () => validateDraft(data.targets, data.total, draft),
+    [data.targets, data.total, draft],
+  );
   const hint = useMemo(
     () => assignmentHint(data.targets, data.total, draft, (id) => cardName(room, id)),
     [data.targets, data.total, draft, room],
@@ -320,12 +421,16 @@ function DamageAssignment({
           role="status"
           data-testid="strict-assignment-hint"
         >
-          {hint}
+          <RulesText text={hint} />
         </p>
       ) : null}
       <div className="flex flex-wrap justify-end gap-3 pt-1">
         {data.suggested ? (
-          <button type="button" className={PROMPT_SECONDARY_BUTTON} onClick={() => setDraft(initialAssignment(data))}>
+          <button
+            type="button"
+            className={PROMPT_SECONDARY_BUTTON}
+            onClick={() => setDraft(initialAssignment(data))}
+          >
             {t("rules.ui.useSuggestion") ?? "Use suggestion"}
           </button>
         ) : null}

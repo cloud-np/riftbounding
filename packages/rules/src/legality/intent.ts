@@ -13,6 +13,7 @@ import type { RulesIntent } from "@rift/protocol";
 import type { RulesFailure } from "../types";
 import { fail } from "../types";
 import { validateActivateIntent } from "./wire/activate";
+import { validateCancelIntent } from "./wire/cancel";
 import { validateChooseIntent } from "./wire/choose";
 import { validateConcedeIntent } from "./wire/concede";
 import { validateEndTurnIntent } from "./wire/end-turn";
@@ -40,6 +41,7 @@ export const WIRE_VALIDATORS: Record<IntentType, WireValidator> = {
   rules_end_turn: validateEndTurnIntent,
   rules_choose: validateChooseIntent,
   rules_manual_done: validateManualIntent,
+  rules_cancel: validateCancelIntent,
   rules_concede: validateConcedeIntent,
   rules_set_auto_pass: validateSetAutoPassIntent,
 };

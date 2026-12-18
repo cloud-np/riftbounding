@@ -8,6 +8,7 @@ import { getCard, getCardByName } from "@rift/cards";
 import { createTranslator, promptTitle, rulesReasonText, rulesRejectionText } from "@rift/i18n";
 import type { CardInstance, PromptOption, Room, RoomPlayer, Zone } from "@rift/protocol";
 
+import { hasHiddenKeyword } from "../card/keywords";
 import type { CardEvent } from "../card/types";
 import {
   createDragOriginSession,
@@ -26,8 +27,9 @@ import {
   type DragPayload,
   type DragSession,
 } from "../drag/drag-types";
-import { buildDropIntent, defaultChainDestination, dropActorOwner, isChainAddable } from "../drag/drop-intents";
+import { buildDropIntent, defaultChainDestination, dropActorOwner, isBattlefieldDropZone, isChainAddable } from "../drag/drop-intents";
 import { computeOrderedDropIndex, engineCanDrop, type DropRect } from "../drag/drop-legality";
+import { handPlayLineY, isLiftedToPlay } from "../drag/hand-lift";
 import { HoverCardPreviewLayer } from "../hover/HoverCardPreviewLayer";
 import { HOVER_PREVIEW_DELAY_MS, hoverPreviewSize } from "../hover/hover-metrics";
 import { TargetArrowOverlay } from "../hover/TargetArrowOverlay";
@@ -39,6 +41,7 @@ import { CounterEditor } from "../menus/CounterEditor";
 import { LabelEditor } from "../menus/LabelEditor";
 import { LabelWheel } from "../menus/LabelWheel";
 import { PileViewer } from "../menus/PileViewer";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 import {
   LABEL_PRESETS,
   customLabelPreset,
@@ -58,6 +61,14 @@ import {
 import type { BoardSlotProps, GameActionIntent } from "../slot-types";
 import { smallBlueButton, smallNeutralButton } from "@/components/ui/buttonStyles";
 import { BoardInteractionContext } from "./context";
+import { promptCancelIntent, promptIsCancellable } from "./cancel";
+import {
+  hideAvailability,
+  hideIntent,
+  hideReasonText,
+  hideTooltip,
+  resolveHideAction,
+} from "../strict/hide-actions";
 import { useLocalGameSettings } from "../settings/settings-values";
 import { playBoardSound } from "./sfx";
 import {
@@ -73,6 +84,7 @@ import {
   promptOptionForAction,
   promptOptionForPlayer,
   promptOptionMatchIds,
+  promptRuneChoiceCardIds,
   promptSelectionBounds,
   strictManualWindowFor,
   strictPromptClick,
@@ -84,7 +96,7 @@ import {
 } from "../strict/strict-interaction";
 import { PROMPT_PRIMARY_BUTTON, PROMPT_SECONDARY_BUTTON } from "../strict/StrictPromptDialog";
 import { RulesText } from "../text/RulesText";
-import { findCard as findStrictCard, isStrictRoom, promptForClient, promptInstruction, promptSourceAnchor, promptSourceName, strictActorFor } from "../strict/strict-model";
+import { findCard as findStrictCard, isStrictRoom, promptForClient, promptInstruction, promptSourceAnchor, promptSourceName, promptSourceRulesText, strictActorFor } from "../strict/strict-model";
 import { autoPassPrefsFor, autoPassSeat, passUntilIntent } from "../strict/strict-auto-pass";
 import {
   cachedStrictDragLegality,
@@ -92,6 +104,16 @@ import {
   strictDropTargetCard,
   type StrictDragLegality,
 } from "../strict/strict-drop-legality";
+import {
+  BATTLEFIELD_MOVE_ZONES,
+  groupMoveDestinations,
+  groupMoveGesture,
+  groupMoveIntents,
+  isGroupSelectableUnit,
+  selectedUnitsOnBoard,
+  toggleUnitSelection,
+} from "./unit-selection";
+import { UnitSelectionHint } from "./UnitSelectionHint";
 import type {
   ArmedAction,
   BoardInteractionValue,
@@ -148,10 +170,6 @@ function isSpell(card: CardInstance | null | undefined): boolean {
 
 function isGear(card: CardInstance | null | undefined): boolean {
   return !!card?.type && /gear/i.test(card.type);
-}
-
-function hasHiddenKeyword(card: CardInstance | null | undefined): boolean {
-  return (card?.keywords ?? []).some((keyword) => keyword.toLowerCase() === "hidden");
 }
 
 function isBaron(card: CardInstance | null | undefined): boolean {
@@ -333,9 +351,7 @@ export function BoardInteractionProvider({
     owner: "self" | "opponent";
     choice: NonNullable<ReturnType<typeof parseAmbiguousDetail>>;
   } | null>(null);
-  const [strictSelectedUnitIds, setStrictSelectedUnitIds] = useState<ReadonlySet<string>>(
-    EMPTY_SELECTION,
-  );
+  const [selectedUnitIds, setSelectedUnitIds] = useState<ReadonlySet<string>>(EMPTY_SELECTION);
   const [strictNotice, setStrictNotice] = useState<{
     text: string;
     code: string;
@@ -352,6 +368,8 @@ export function BoardInteractionProvider({
   const dragTargetElementRef = useRef<HTMLElement | null>(null);
   const dragCardTargetElementRef = useRef<HTMLElement | null>(null);
   const dragUiRef = useRef(drag);
+  /** Sticky hand: viewport Y above which a dragged own-hand card plays (null when not dragging one). */
+  const handPlayLineRef = useRef<number | null>(null);
   const suppressClickUntilRef = useRef(0);
   const lastClickRef = useRef<{ cardId: string; at: number } | null>(null);
   const heldKeyboardModeRef = useRef<string | null>(null);
@@ -409,19 +427,42 @@ export function BoardInteractionProvider({
     () => (strictPrompt ? promptOptionMatchIds(strictPrompt) : EMPTY_SELECTION),
     [strictPrompt],
   );
+  const strictRunePromptOptionIds = useMemo(
+    () => (strictPrompt ? promptRuneChoiceCardIds(state, strictPrompt) : EMPTY_SELECTION),
+    [state, strictPrompt],
+  );
   const strictPromptSource = useMemo(
     () => (strictPrompt ? promptSourceName(state, strictPrompt) : null),
     [strictPrompt, state],
   );
+  const strictPromptSourceAnchor = useMemo(
+    () => (strictPrompt ? promptSourceAnchor(state, strictPrompt) : null),
+    [strictPrompt, state],
+  );
+  const strictPromptSourceText = useMemo(
+    () => (strictPrompt ? promptSourceRulesText(state, strictPrompt) : null),
+    [strictPrompt, state],
+  );
+  /** Board cards are the targetable set only for card/target prompts (not battlefield/player picks). */
+  const strictPromptTargeting =
+    !!strictPrompt &&
+    strictPromptOnBoard &&
+    (strictPrompt.kind === "choose-target" ||
+      strictPrompt.kind === "choose-card" ||
+      strictPrompt.kind === "choose-cost");
   const strictPromptInstruction = useMemo(
     () =>
       strictPrompt
-        ? promptIsObjectPrompt(strictPrompt)
-          ? (t("rules.ui.targetAimInstruction") ??
-            "Choose a target: drag the arrow to a highlighted unit")
-          : promptInstruction(t, strictPrompt)
+        ? strictRunePromptOptionIds.size > 0
+          ? promptSelectionBounds(strictPrompt).max > 1
+            ? (t("rules.prompt.chooseRunesToRecycle") ?? "Choose runes to recycle")
+            : (t("rules.prompt.chooseRuneToRecycle") ?? "Choose a rune to recycle")
+          : promptIsObjectPrompt(strictPrompt)
+            ? (t("rules.ui.targetAimInstruction") ??
+              "Choose a target: drag the arrow to a highlighted unit")
+            : promptInstruction(t, strictPrompt)
         : null,
-    [strictPrompt],
+    [strictPrompt, strictRunePromptOptionIds],
   );
   const strictPromptTitle = useMemo(() => {
     if (!strictPrompt) return "";
@@ -497,19 +538,18 @@ export function BoardInteractionProvider({
 
   const strictAim = useMemo(() => {
     if (!strictPrompt || !strictPromptOnBoard || !promptIsObjectPrompt(strictPrompt)) return null;
-    const source = promptSourceAnchor(state, strictPrompt);
-    if (!source) return null;
+    if (!strictPromptSourceAnchor) return null;
     return {
       active: true,
-      sourceId: source.id,
-      sourceAnchor: source.anchor,
+      sourceId: strictPromptSourceAnchor.id,
+      sourceAnchor: strictPromptSourceAnchor.anchor,
       optionIds: strictPromptOptionIds,
       pinned: strictPromptSelection.map((id, index) => {
         const option = (strictPrompt.options ?? []).find((entry) => entry.id === id);
         return { targetId: option ? promptOptionAnchor(option) : id, index };
       }),
     };
-  }, [state, strictPrompt, strictPromptOnBoard, strictPromptOptionIds, strictPromptSelection]);
+  }, [strictPrompt, strictPromptOnBoard, strictPromptOptionIds, strictPromptSelection, strictPromptSourceAnchor]);
 
   const strictDragAim = useMemo(() => {
     if (!strictActive || !drag.active || !drag.sourceCardId) return null;
@@ -601,10 +641,17 @@ export function BoardInteractionProvider({
     [sendAsActor, strictPrompt, strictPromptMulti],
   );
 
-  /** Esc / right-click: clear a multi selection, or Skip an optional prompt. */
+  /** Esc / right-click: withdraw an unpaid pending play, clear a multi selection, or Skip. */
   const cancelStrictAim = useCallback(() => {
     if (!strictPrompt) return;
     setStrictPromptHoverId(null);
+    // 358.5 product affordance: the engine marks play/activation prompts ahead of payment as
+    // cancellable. Withdraw the whole play (card back to hand, no cost paid).
+    if (promptIsCancellable(strictPrompt)) {
+      setStrictPromptSelection([]);
+      sendAsActor(promptCancelIntent(strictPrompt), strictPrompt.playerId);
+      return;
+    }
     if (strictPromptMulti && strictPromptSelection.length > 0) {
       setStrictPromptSelection([]);
       return;
@@ -731,6 +778,8 @@ export function BoardInteractionProvider({
           ? new Set([next.equipmentCardId])
           : EMPTY_SELECTION,
     );
+    // An armed target/equip/counter gesture owns the board; a stale group selection only confuses it.
+    if (next.kind !== "none") setSelectedUnitIds(EMPTY_SELECTION);
     if (next.kind !== "label") setLabelSelection(null);
   }, []);
 
@@ -821,6 +870,79 @@ export function BoardInteractionProvider({
     [dispatch, dispatchAs, opponent, strictActive, sendStrictGesture],
   );
 
+  /* ------------------------------------------------- group Standard Move selection */
+  const selectedUnitEntries = useMemo(
+    () => selectedUnitsOnBoard(viewer, selectedUnitIds),
+    [viewer, selectedUnitIds],
+  );
+
+  const selectionDestinationZones = useMemo<ReadonlySet<string>>(() => {
+    if (strictPrompt) return EMPTY_SELECTION;
+    if (selectedUnitEntries.length === 0) return EMPTY_SELECTION;
+    const ids = selectedUnitEntries.map((entry) => entry.card.id);
+    // Strict rooms already expose one legal Move per destination (144.3): the whole group must
+    // appear in the same entry. Sandbox rooms dry-run one single-card move per selected unit.
+    if (strictActive && strictView) {
+      return groupMoveDestinations(strictView.moves, ids);
+    }
+    const destinations = new Set<string>();
+    for (const zone of BATTLEFIELD_MOVE_ZONES) {
+      if (selectedUnitEntries.some((entry) => entry.zone === zone)) continue;
+      const everyUnitCanMove = selectedUnitEntries.every((entry) =>
+        engineCanDrop(state, viewerId, {
+          type: "move_card",
+          from: entry.zone,
+          to: zone,
+          cardId: entry.card.id,
+        } as GameActionIntent),
+      );
+      if (everyUnitCanMove) destinations.add(zone);
+    }
+    return destinations;
+  }, [selectedUnitEntries, strictActive, strictView, state, viewerId, strictPrompt]);
+
+  const moveSelectedUnitsTo = useCallback(
+    (zone: Zone): boolean => {
+      // A strict prompt owns board clicks until it is answered/cancelled.
+      if (strictPrompt) return false;
+      if (selectedUnitEntries.length === 0 || !selectionDestinationZones.has(zone)) return false;
+      playBoardSound("card_play");
+      if (strictActive) {
+        // One gesture = one rules_move, so the engine exhausts every Unit as one Move action.
+        const gesture = groupMoveGesture(selectedUnitEntries, zone);
+        if (gesture) sendIntent(gesture, "self");
+      } else {
+        // The sandbox engine action is single-card; send them together in selection order.
+        for (const intent of groupMoveIntents(selectedUnitEntries, zone)) {
+          sendIntent(intent, "self");
+        }
+      }
+      setSelectedUnitIds(EMPTY_SELECTION);
+      return true;
+    },
+    [
+      selectedUnitEntries,
+      selectionDestinationZones,
+      strictActive,
+      sendIntent,
+      strictPrompt,
+    ],
+  );
+
+  // State changes may move/destroy selected cards (opponent effects, rewind); keep the set live.
+  useEffect(() => {
+    setSelectedUnitIds((current) => {
+      if (current.size === 0) return current;
+      const next = new Set(selectedUnitsOnBoard(viewer, current).map((entry) => entry.card.id));
+      if (next.size === current.size && [...current].every((id) => next.has(id))) return current;
+      return next;
+    });
+  }, [state, viewer]);
+
+  useEffect(() => {
+    if (state.phase !== "in_game") setSelectedUnitIds(EMPTY_SELECTION);
+  }, [state.phase]);
+
   const findCard = useCallback(
     (owner: "self" | "opponent", zone: Zone, cardId: string): CardInstance | null => {
       const player = owner === "self" ? viewer : opponent;
@@ -910,6 +1032,7 @@ export function BoardInteractionProvider({
         group: number;
         label: string;
         hint?: string;
+        title?: string;
         disabled?: boolean;
         tone?: "default" | "danger" | "positive";
         id: string;
@@ -927,6 +1050,7 @@ export function BoardInteractionProvider({
           id: entry.id,
           label: entry.label,
           hint: entry.hint,
+          title: entry.title,
           disabled: entry.disabled,
           tone: entry.tone,
           onSelect: entry.onSelect,
@@ -958,6 +1082,7 @@ export function BoardInteractionProvider({
       if (!interactive) return;
       const canActAsOwner = owner === "self" || (mode !== "multiplayer" && !!dispatchAs);
       if (!canActAsOwner) return;
+      setMenu(null);
       playBoardSound("card_play");
       if (zone === "hand") {
         if (isSpell(card)) {
@@ -1034,13 +1159,143 @@ export function BoardInteractionProvider({
     [sendIntent],
   );
 
+  /** Sandbox rooms have no rules-driven Hide: pick any battlefield manually (811 remains manual). */
+  const openPlayHiddenMenu = useCallback(
+    (zone: Zone, card: CardInstance, owner: "self" | "opponent") => {
+      const zones: Array<{ zone: Zone; label: string }> = [
+        { zone: "battlefieldA", label: t("sim.tablet.battlefieldA") ?? "Battlefield A" },
+        { zone: "battlefieldB", label: t("sim.tablet.battlefieldB") ?? "Battlefield B" },
+      ];
+      if (state.gameVariant && state.gameVariant !== "duel") {
+        zones.push({
+          zone: "battlefieldC",
+          label: t("sim.tablet.battlefieldC") ?? "Battlefield C",
+        });
+      }
+      if (state.sharedBattlefieldToken?.active) {
+        zones.push({
+          zone: "battlefieldToken",
+          label: t("sim.tablet.battlefieldToken") ?? "Baron Pit",
+        });
+      }
+      openMenu(pointerRef.current.x, pointerRef.current.y, [
+        {
+          title: t("sim.tablet.chooseHiddenBattlefield") ?? "Choose battlefield!",
+          items: zones.map((entry) => ({
+            id: entry.zone,
+            label: entry.label,
+            onSelect: () =>
+              dispatchMenuIntent(
+                {
+                  type: "move_card",
+                  from: zone,
+                  to: entry.zone,
+                  cardId: card.id,
+                  asHidden: true,
+                } as GameActionIntent,
+                owner,
+              ),
+          })),
+        },
+      ]);
+    },
+    [dispatchMenuIntent, openMenu, state.gameVariant, state.sharedBattlefieldToken],
+  );
+
+  /**
+   * 811.1.b: the discoverable Hide action. Strict rooms hide immediately when exactly one
+   * battlefield is legal, or arm the battlefield targeting mode when several are. Sandbox rooms
+   * keep the manual battlefield picker.
+   */
+  const hideCard = useCallback(
+    (zone: Zone, card: CardInstance, owner: "self" | "opponent") => {
+      if (!interactive) return;
+      if (!strictActive) {
+        openPlayHiddenMenu(zone, card, owner);
+        return;
+      }
+      const action = resolveHideAction(strictView?.legal, card.id);
+      if (action.kind === "unavailable") return;
+      setMenu(null);
+      if (action.kind === "hide") {
+        playBoardSound("card_play");
+        sendIntent(hideIntent(card.id, zone, action.location), owner);
+        return;
+      }
+      playBoardSound("ui_click");
+      setArmedAction({ kind: "hide", cardId: card.id, from: zone, cardName: card.name });
+    },
+    [interactive, strictActive, strictView, openPlayHiddenMenu, sendIntent, setArmedAction],
+  );
+
+  const hideCardAt = useCallback(
+    (zone: string) => {
+      if (armedAction.kind !== "hide") return;
+      const action = resolveHideAction(strictView?.legal, armedAction.cardId);
+      if (action.kind !== "target" || !action.locations.includes(zone)) return;
+      playBoardSound("card_play");
+      sendIntent(hideIntent(armedAction.cardId, armedAction.from, zone), "self");
+      setArmedAction({ kind: "none" });
+    },
+    [armedAction, strictView, sendIntent, setArmedAction],
+  );
+
+  const hideTargetZones = useMemo<ReadonlySet<string>>(() => {
+    if (armedAction.kind !== "hide") return EMPTY_SELECTION;
+    const entry = strictView?.legal.hideable?.find((candidate) => candidate.cardId === armedAction.cardId);
+    return new Set(entry?.locations ?? []);
+  }, [armedAction, strictView]);
+
   const strictHandMenu = useCallback(
     (event: CardEvent) => {
       if (!strictView) return;
+      // 349/354: a strict hand menu offers the same "Play" action as the sandbox. The engine
+      // turns it into `rules_play`; a spell that still needs a target opens the 355.7 prompt.
+      const canPlay =
+        strictView.playableCardIds.has(event.card.id) &&
+        (event.zone === "hand" ||
+          event.zone === "champion" ||
+          event.zone === "trash" ||
+          event.zone === "banished");
+      // 811.1.b: Hidden cards always show the Hide action next to Play. When it is legal it hides
+      // now (one battlefield) or starts battlefield targeting (several); when it is not, the
+      // disabled entry carries the same verdict reason the write path would return.
+      const hideOffered =
+        (event.zone === "hand" || event.zone === "champion") && hasHiddenKeyword(event.card);
+      const availability = hideOffered
+        ? hideAvailability(state, strictView.actorId, event.card.id, strictView.legal)
+        : null;
+      const disabledReason = availability ? hideReasonText(t, availability) : undefined;
+      const actionItems: Array<{
+        id: string;
+        label: string;
+        disabled?: boolean;
+        hint?: string;
+        title?: string;
+        onSelect: () => void;
+      }> = [];
+      if (canPlay) {
+        actionItems.push({
+          id: "play",
+          label: t("sim.tablet.play") ?? "Play",
+          onSelect: () => playCard(event.zone, event.card, "self"),
+        });
+      }
+      if (hideOffered) {
+        actionItems.push({
+          id: "hide",
+          label: t("rules.ui.hide") ?? "Hide",
+          disabled: !availability?.canHide,
+          hint: availability?.canHide ? (t("rules.ui.hideCost") ?? "Cost: [A]") : disabledReason,
+          title: availability?.canHide ? hideTooltip(t) : disabledReason,
+          onSelect: () => hideCard(event.zone, event.card, "self"),
+        });
+      }
       openMenu(
         event.clientX ?? pointerRef.current.x,
         event.clientY ?? pointerRef.current.y,
         [
+          ...(actionItems.length > 0 ? [{ items: actionItems }] : []),
           {
             items: [
               {
@@ -1055,7 +1310,7 @@ export function BoardInteractionProvider({
       );
       playBoardSound("ui_click");
     },
-    [strictView, openMenu, triggerPing],
+    [strictView, state, openMenu, triggerPing, playCard, hideCard],
   );
 
   const openCardMenu = useCallback(
@@ -1166,6 +1421,8 @@ export function BoardInteractionProvider({
             entries.map((entry) => ({
               ...entry,
               label: t(entry.labelKey) ?? entry.labelKey,
+              hint: entry.hintKey ? (t(entry.hintKey) ?? entry.hint) : entry.hint,
+              title: entry.titleKey ? (t(entry.titleKey) ?? undefined) : undefined,
               onSelect: () => run(entry.id),
             })),
           ),
@@ -1211,7 +1468,16 @@ export function BoardInteractionProvider({
             ...entry,
             id: entry.id,
             label: t(entry.labelKey) ?? entry.labelKey,
-            hint: entry.disabled ? undefined : entry.hint,
+            hint: entry.disabled
+              ? undefined
+              : entry.hintKey
+                ? (t(entry.hintKey) ?? entry.hint)
+                : entry.hint,
+            title: entry.disabled
+              ? undefined
+              : entry.titleKey
+                ? (t(entry.titleKey) ?? undefined)
+                : undefined,
             onSelect: () => run(entry.id),
           })),
         ),
@@ -1397,48 +1663,6 @@ export function BoardInteractionProvider({
     [dispatchMenuIntent, openMenu, playCard, setArmedAction, state, viewerId, triggerPing],
   );
 
-  const openPlayHiddenMenu = useCallback(
-    (zone: Zone, card: CardInstance, owner: "self" | "opponent") => {
-      const zones: Array<{ zone: Zone; label: string }> = [
-        { zone: "battlefieldA", label: t("sim.tablet.battlefieldA") ?? "Battlefield A" },
-        { zone: "battlefieldB", label: t("sim.tablet.battlefieldB") ?? "Battlefield B" },
-      ];
-      if (state.gameVariant && state.gameVariant !== "duel") {
-        zones.push({
-          zone: "battlefieldC",
-          label: t("sim.tablet.battlefieldC") ?? "Battlefield C",
-        });
-      }
-      if (state.sharedBattlefieldToken?.active) {
-        zones.push({
-          zone: "battlefieldToken",
-          label: t("sim.tablet.battlefieldToken") ?? "Baron Pit",
-        });
-      }
-      openMenu(pointerRef.current.x, pointerRef.current.y, [
-        {
-          title: t("sim.tablet.chooseHiddenBattlefield") ?? "Choose battlefield!",
-          items: zones.map((entry) => ({
-            id: entry.zone,
-            label: entry.label,
-            onSelect: () =>
-              dispatchMenuIntent(
-                {
-                  type: "move_card",
-                  from: zone,
-                  to: entry.zone,
-                  cardId: card.id,
-                  asHidden: true,
-                } as GameActionIntent,
-                owner,
-              ),
-          })),
-        },
-      ]);
-    },
-    [dispatchMenuIntent, openMenu, state.gameVariant, state.sharedBattlefieldToken],
-  );
-
   const completeTarget = useCallback(
     (target: CardInstance, zone: Zone, owner: "self" | "opponent") => {
       if (armedAction.kind !== "target") return;
@@ -1479,13 +1703,46 @@ export function BoardInteractionProvider({
   const handleCardClick = useCallback(
     (event: CardEvent) => {
       if (Date.now() < suppressClickUntilRef.current) return;
+      // 811.1.b: while choosing the Hide battlefield only the highlighted battlefield is clickable.
+      if (armedAction.kind === "hide") return;
       const owner = event.owner;
       const card = event.card;
       const zone = event.zone;
       const isSelf = owner === "self";
       const canActAsOwner = interactive && (isSelf || (mode !== "multiplayer" && !!dispatchAs));
+      const selectionModifier = event.shiftKey || event.ctrlKey || event.metaKey;
+
+      // Multi-unit Standard Move (rules 144.3): Shift/Ctrl/⌘-click a ready friendly Unit to
+      // add it to / remove it from the group, then drag any member or click a highlighted
+      // battlefield. Strict prompts keep priority for their board clicks.
+      if (
+        canActAsOwner &&
+        selectionModifier &&
+        armedAction.kind === "none" &&
+        isGroupSelectableUnit(card, zone, owner) &&
+        (!strictActive || !strictPrompt)
+      ) {
+        playBoardSound("ui_click");
+        setSelectedUnitIds((current) => toggleUnitSelection(current, card.id));
+        return;
+      }
+
+      // While a group is being assembled, a plain click on a member removes it instead of
+      // toggling the Unit exhausted / trying to use it. (Shift/Ctrl/⌘ adds it back.)
+      if (
+        canActAsOwner &&
+        !selectionModifier &&
+        armedAction.kind === "none" &&
+        selectedUnitIds.has(card.id) &&
+        (!strictActive || !strictPrompt)
+      ) {
+        playBoardSound("ui_click");
+        setSelectedUnitIds((current) => toggleUnitSelection(current, card.id));
+        return;
+      }
 
       if (
+        SHOW_MANUAL_CONTROLS &&
         event.shiftKey &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -1623,7 +1880,8 @@ export function BoardInteractionProvider({
         if (promptClick) {
           if (promptClick !== "not-an-option") {
             playBoardSound("card_click");
-            sendIntent(promptClick, "self");
+            // 411.2 multi-selection prompts accumulate clicks locally; single choices answer now.
+            sendStrictGesture(promptClick, "self");
           }
           return;
         }
@@ -1631,18 +1889,13 @@ export function BoardInteractionProvider({
           if (isSelf && interactive) scheduleCardPreview(card, event, 0);
           return;
         }
-        // Multi-unit Standard Move selection (Shift-click), then drag any selected Unit.
-        if (event.shiftKey && isUnit(card) && (zone === "base" || zone.startsWith("battlefield"))) {
-          playBoardSound("ui_click");
-          setStrictSelectedUnitIds((current) => {
-            const next = new Set(current);
-            if (next.has(card.id)) next.delete(card.id);
-            else next.add(card.id);
-            return next;
-          });
+        // Sticky hand: hand cards are played by double-click, the action strip, or a drag. A
+        // single click opens the same Play/Hide menu as right-click so Hide stays discoverable.
+        if (zone === "hand") {
+          openCardMenu(event, owner);
           return;
         }
-        if (zone === "hand" || zone === "champion") {
+        if (zone === "champion") {
           playCard(zone, card, owner);
           return;
         }
@@ -1672,8 +1925,10 @@ export function BoardInteractionProvider({
         return;
       }
 
+      // Sticky hand: hand cards are played by double-click, the action strip, or a drag. A
+      // single click opens the same Play/Hide menu as right-click so Hide stays discoverable.
       if (zone === "hand") {
-        playCard(zone, card, owner);
+        openCardMenu(event, owner);
         return;
       }
       if (zone === "champion") {
@@ -1699,7 +1954,7 @@ export function BoardInteractionProvider({
         return;
       }
       if (zone === "runeArea") {
-        toggleExhausted(zone, card, owner);
+        if (SHOW_MANUAL_CONTROLS) toggleExhausted(zone, card, owner);
         return;
       }
       if (zone === "base" || zone.startsWith("battlefield")) {
@@ -1722,7 +1977,7 @@ export function BoardInteractionProvider({
           }
           return;
         }
-        toggleExhausted(zone, card, owner);
+        if (SHOW_MANUAL_CONTROLS) toggleExhausted(zone, card, owner);
       }
     },
     [
@@ -1742,19 +1997,25 @@ export function BoardInteractionProvider({
       strictActive,
       strictPrompt,
       strictPromptOnBoard,
+      sendStrictGesture,
+      selectedUnitIds,
+      openCardMenu,
     ],
   );
 
   const handleCardDoubleClick = useCallback(
     (event: CardEvent) => {
       if (!interactive) return;
+      if (armedAction.kind === "hide") return;
       if (event.owner !== "self" && !dispatchAs) return;
-      if (event.zone === "hand") {
-        playCard("hand", event.card, event.owner);
-        return;
-      }
+      // Double-click is the play shortcut in strict rooms (the hand stays "sticky" for drag).
+      // A spell starts its play here even without a target; the engine opens the 355.7 prompt.
+      // Sandbox keeps the existing drag-only hand behaviour.
+      if (!strictActive || strictPrompt || event.zone !== "hand") return;
+      if (strictView && !strictView.playableCardIds.has(event.card.id)) return;
+      playCard("hand", event.card, event.owner);
     },
-    [interactive, dispatchAs, playCard],
+    [interactive, dispatchAs, strictActive, strictPrompt, strictView, playCard, armedAction],
   );
 
   const handleCardEvent = useCallback(
@@ -1766,7 +2027,7 @@ export function BoardInteractionProvider({
           return;
         }
         if (event.zone === "hand" && event.owner === "self" && !event.faceDown) {
-          // Own-hand cards are enlarged in place by HandZoomLayer; no side preview.
+          // Own-hand cards are enlarged in place by the hand fan (HandSlot); no side preview.
           setHoveredCardId(event.card.id);
           playBoardSound("card_hover");
           return;
@@ -1862,14 +2123,21 @@ export function BoardInteractionProvider({
   /* ------------------------------------------------------------ drag & drop */
 
   const setDropTargetElement = useCallback((element: HTMLElement | null) => {
-    if (dragTargetElementRef.current && dragTargetElementRef.current !== element) {
+    // Battlefields use the shared legal-play treatment instead of the generic zone outline.
+    const visual = element?.closest<HTMLElement>("[data-bf-zone]") ?? element;
+    if (dragTargetElementRef.current && dragTargetElementRef.current !== visual) {
       dragTargetElementRef.current.classList.remove("dragDropTarget");
+      dragTargetElementRef.current.removeAttribute("data-legal-drop-target");
       dragTargetElementRef.current.removeAttribute("data-drag-over");
     }
-    dragTargetElementRef.current = element;
-    if (element) {
-      element.classList.add("dragDropTarget");
-      element.setAttribute("data-drag-over", "true");
+    dragTargetElementRef.current = visual;
+    if (visual) {
+      if (visual.hasAttribute("data-bf-zone")) {
+        visual.setAttribute("data-legal-drop-target", "true");
+      } else {
+        visual.classList.add("dragDropTarget");
+      }
+      visual.setAttribute("data-drag-over", "true");
     }
   }, []);
 
@@ -1899,8 +2167,18 @@ export function BoardInteractionProvider({
         dataTransfer?: DataTransfer | null;
       };
       originElement: HTMLElement | null;
+      groupCards?: CardInstance[];
+      groupCount?: number;
     }) => {
-      const { width, height } = readCardSize();
+      const fromHand =
+        "zone" in input.payload && (input.payload as { zone?: string }).zone === "hand";
+      // A hand card is lifted as itself: the ghost keeps the on-screen size of the (hovered,
+      // enlarged) card that was grabbed instead of shrinking to the board card size.
+      const handRect = fromHand ? input.originElement?.getBoundingClientRect() : null;
+      const { width, height } =
+        handRect && handRect.width > 0 && handRect.height > 0
+          ? { width: handRect.width, height: handRect.height }
+          : readCardSize();
       const session: DragSession = {
         kind: input.kind,
         payload: input.payload,
@@ -1912,6 +2190,8 @@ export function BoardInteractionProvider({
         startX: input.event.clientX,
         startY: input.event.clientY,
         startTimestamp: input.event.timeStamp,
+        groupCards: input.groupCards,
+        groupCount: input.groupCount,
       };
       // Strict rooms: one legality snapshot per drag source. Hover never calls the engine.
       strictDragLegalityRef.current = null;
@@ -1993,9 +2273,11 @@ export function BoardInteractionProvider({
         native.preventDefault();
         return;
       }
-      if (strictActive && !strictSelectedUnitIds.has(event.card.id)) {
-        setStrictSelectedUnitIds(EMPTY_SELECTION);
-      }
+      const sourceSelected =
+        owner === "self" && selectedUnitIds.has(event.card.id) && selectedUnitIds.size > 0;
+      const groupEntries = sourceSelected ? selectedUnitsOnBoard(viewer, selectedUnitIds) : [];
+      // Dragging a non-member starts a normal single-card drag; the old group is no longer relevant.
+      if (!sourceSelected && selectedUnitIds.size > 0) setSelectedUnitIds(EMPTY_SELECTION);
       native.dataTransfer.effectAllowed = "copyMove";
       beginDragSession({
         kind: "boardCard",
@@ -2017,9 +2299,15 @@ export function BoardInteractionProvider({
         owner,
         event: native,
         originElement: native.currentTarget instanceof HTMLElement ? native.currentTarget : null,
+        ...(groupEntries.length > 0
+          ? {
+              groupCards: groupEntries.map((entry) => entry.card),
+              groupCount: groupEntries.length,
+            }
+          : {}),
       });
     },
-    [beginDragSession, dispatchAs, strictActive, strictSelectedUnitIds],
+    [beginDragSession, dispatchAs, selectedUnitIds, viewer],
   );
 
   const handlePileDragStart = useCallback(
@@ -2125,11 +2413,11 @@ export function BoardInteractionProvider({
           ? armedAction.cardId === session.card.id
           : false);
       const cardIds =
-        strictActive &&
         session.kind === "boardCard" &&
         payload.cardId &&
-        strictSelectedUnitIds.has(payload.cardId)
-          ? [...strictSelectedUnitIds]
+        selectedUnitIds.has(payload.cardId) &&
+        selectedUnitIds.size > 0
+          ? [...selectedUnitIds]
           : undefined;
       // Move-out recommendation: only deliberate targeting (a card in the cached legal target
       // set) carries `targetCardId`. A plain zone drop — e.g. a unit dragged battlefield → Base
@@ -2159,7 +2447,7 @@ export function BoardInteractionProvider({
     },
     [
       strictActive,
-      strictSelectedUnitIds,
+      selectedUnitIds,
       buildDropIntent,
       viewerId,
       opponent,
@@ -2172,6 +2460,12 @@ export function BoardInteractionProvider({
     (zone: string, owner: "self" | "opponent", event: React.DragEvent<HTMLElement>) => {
       const session = dragSessionRef.current;
       if (!session) return;
+      const dragSourceId = "cardId" in session.payload ? session.payload.cardId : null;
+      const groupDrag =
+        session.kind === "boardCard" &&
+        !!dragSourceId &&
+        selectedUnitIds.has(dragSourceId) &&
+        selectedUnitIds.size > 1;
       event.preventDefault();
       event.stopPropagation();
       if (event.dataTransfer) {
@@ -2234,6 +2528,10 @@ export function BoardInteractionProvider({
           ? engineCanDrop(state, owner === "self" ? viewerId : (opponent?.id ?? viewerId), intent)
           : false;
       }
+      if (groupDrag && isBattlefieldDropZone(zone)) {
+        // The whole group must reach the destination, not just the card under the pointer.
+        legal = legal && selectionDestinationZones.has(zone);
+      }
       if (legal) setDropTargetElement(target);
       else clearDropTarget();
       if (strictActive && legal) {
@@ -2285,6 +2583,8 @@ export function BoardInteractionProvider({
       cardUnderPointer,
       dropIntentForSession,
       strictActive,
+      selectedUnitIds,
+      selectionDestinationZones,
     ],
   );
 
@@ -2303,6 +2603,22 @@ export function BoardInteractionProvider({
     }) => {
       const session = dragSessionRef.current;
       if (!session) return;
+      const dragSourceId = "cardId" in session.payload ? session.payload.cardId : null;
+      const sandboxGroupDrag =
+        !strictActive &&
+        session.kind === "boardCard" &&
+        !!dragSourceId &&
+        selectedUnitIds.has(dragSourceId) &&
+        selectedUnitIds.size > 1 &&
+        isBattlefieldDropZone(input.zone);
+      if (sandboxGroupDrag) {
+        // A group drop is all-or-nothing: move every selected Unit, or leave the board untouched.
+        if (selectionDestinationZones.has(input.zone)) {
+          moveSelectedUnitsTo(input.zone as Zone);
+        }
+        endDragSession();
+        return;
+      }
       const dropped = dropIntentForSession(
         session,
         input.zone,
@@ -2313,6 +2629,23 @@ export function BoardInteractionProvider({
         input.toIndex,
         input.asHidden === true,
       );
+      // Sticky hand: a card thrown up out of the own hand and released over a zone that cannot take
+      // it (no intent, either hand) plays like any other release above the play line. Sideways
+      // drags inside the hand never cross the line, so they still reorder.
+      const sourceZone = "zone" in session.payload ? session.payload.zone : null;
+      if (
+        session.card &&
+        session.owner === "self" &&
+        sourceZone === "hand" &&
+        isLiftedToPlay(input.clientY, handPlayLineRef.current) &&
+        (!dropped ||
+          input.zone === "hand" ||
+          (!strictActive && !engineCanDrop(state, viewerId, dropped)))
+      ) {
+        playCard("hand", session.card, session.owner);
+        endDragSession();
+        return;
+      }
       // The engine forwards `hold` only when the gesture becomes a play or an activation.
       const intent =
         dropped && strictActive && input.hold === true
@@ -2346,8 +2679,57 @@ export function BoardInteractionProvider({
       state,
       strictActive,
       dropIntentForSession,
+      playCard,
+      selectedUnitIds,
+      selectionDestinationZones,
+      moveSelectedUnitsTo,
     ],
   );
+
+  /**
+   * Sticky hand (MTG Arena): while an own-hand card is dragged, releasing it anywhere above the
+   * play line plays it (same path as double-click). Zone drop targets keep their precise drops
+   * (they stop propagation); below the line the drag simply ends and the card returns to the hand.
+   */
+  const handLiftDragActive = drag.active && drag.sourceZone === "hand" && drag.sourceOwner === "self";
+  useEffect(() => {
+    if (!handLiftDragActive || typeof document === "undefined") return;
+    const session = dragSessionRef.current;
+    if (!session?.card) return;
+    const rail = document.querySelector<HTMLElement>('.handRail[data-zone-owner="self"]');
+    const handTop = rail ? rail.getBoundingClientRect().top : null;
+    const line = handPlayLineY(handTop, session.startY);
+    handPlayLineRef.current = line;
+    const root = document.documentElement;
+    const setArmed = (armed: boolean) => {
+      if (armed) root.setAttribute("data-hand-play-armed", "true");
+      else root.removeAttribute("data-hand-play-armed");
+    };
+    const track = (event: DragEvent) => setArmed(isLiftedToPlay(event.clientY, line));
+    const allowDrop = (event: DragEvent) => {
+      if (!isLiftedToPlay(event.clientY, line)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    };
+    const onDrop = (event: DragEvent) => {
+      const current = dragSessionRef.current;
+      if (current !== session || !current.card) return;
+      if (!isLiftedToPlay(event.clientY, line)) return;
+      event.preventDefault();
+      playCard("hand", current.card, current.owner);
+      endDragSession();
+    };
+    document.addEventListener("dragover", track, true);
+    document.addEventListener("dragover", allowDrop);
+    document.addEventListener("drop", onDrop);
+    return () => {
+      document.removeEventListener("dragover", track, true);
+      document.removeEventListener("dragover", allowDrop);
+      document.removeEventListener("drop", onDrop);
+      handPlayLineRef.current = null;
+      setArmed(false);
+    };
+  }, [handLiftDragActive, playCard, endDragSession]);
 
   const getDropZoneHandlers = useCallback(
     (zone: string, owner: "self" | "opponent"): DropZoneHandlers => ({
@@ -2376,7 +2758,9 @@ export function BoardInteractionProvider({
           shiftKey: event.shiftKey,
           clientX: event.clientX,
           clientY: event.clientY,
-          asHidden: strictActive && event.altKey,
+          // Alt is the keyboard Hide gesture; in sandbox rooms it also works (a bare drop of a
+          // Hidden spell/gear already hides by itself in buildDropIntent).
+          asHidden: event.altKey && hasHiddenKeyword(dragSessionRef.current?.card),
           hold: strictActive && (event.ctrlKey || event.metaKey),
         });
       },
@@ -2455,12 +2839,14 @@ export function BoardInteractionProvider({
       if (!pileBoard) return;
       // Decks are private: only their controller may draw from them.
       if (slot === "mainDeck") {
+        if (!SHOW_MANUAL_CONTROLS) return;
         if (owner !== "self" || !interactive || pileBoard.deck.length === 0) return;
         playBoardSound("card_draw");
         sendIntent({ type: "draw_cards", count: 1, to: "hand" } as GameActionIntent);
         return;
       }
       if (slot === "runeDeck") {
+        if (!SHOW_MANUAL_CONTROLS) return;
         if (owner !== "self" || !interactive || pileBoard.runeDeck.length === 0) return;
         playBoardSound("card_draw");
         sendIntent({
@@ -2481,6 +2867,7 @@ export function BoardInteractionProvider({
       event.stopPropagation();
       if (event.shiftKey) return;
       if (slot === "mainDeck" && (event.ctrlKey || event.metaKey)) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         if (owner === "self" && interactive) {
           const count = viewer?.board?.deck.length ?? 0;
           if (count > 0) {
@@ -2598,6 +2985,7 @@ export function BoardInteractionProvider({
           canAct: interactive,
           handRevealed: owner === "self" ? !!viewer?.board?.handRevealToOpponent : false,
         });
+        if (entries.length === 0) return;
         openMenu(
           event.clientX,
           event.clientY,
@@ -2630,6 +3018,7 @@ export function BoardInteractionProvider({
       if (zone === "runeArea") {
         const hasRune = (viewer?.board?.runeArea?.length ?? 0) > 0;
         const entries = buildZoneMenu("runeArea", { owner, canAct: interactive, hasRune });
+        if (entries.length === 0) return;
         openMenu(
           event.clientX,
           event.clientY,
@@ -2701,11 +3090,19 @@ export function BoardInteractionProvider({
         const gesture = strictUseGesture(zone, `battlefield-marker:${zone}`);
         if (promptOptionForAction(strictPrompt, gesture)) {
           playBoardSound("card_click");
-          sendIntent(gesture, owner);
+          sendStrictGesture(gesture, owner);
         }
         return;
       }
-      if (event.shiftKey && interactive) {
+      if (
+        event.type !== "contextmenu" &&
+        selectedUnitIds.size > 0 &&
+        selectionDestinationZones.has(zone) &&
+        moveSelectedUnitsTo(zone)
+      ) {
+        return;
+      }
+      if (event.shiftKey && SHOW_MANUAL_CONTROLS && interactive) {
         sendIntent(
           {
             type: "chain_add",
@@ -2734,7 +3131,7 @@ export function BoardInteractionProvider({
                   triggerPing(`battlefield-marker:${zone}`);
                 },
               },
-              ...(strictActive
+              ...(strictActive || !SHOW_MANUAL_CONTROLS
                 ? []
                 : [
                     {
@@ -2760,7 +3157,7 @@ export function BoardInteractionProvider({
         selected ?? t("sim.battlefield") ?? "Battlefield",
       );
     },
-    [interactive, sendIntent, viewerId, state.players, openMenu, armedAction, completeTarget, triggerPing, strictActive, strictPrompt, strictPromptOnBoard, cancelStrictAim],
+    [interactive, sendIntent, viewerId, state.players, openMenu, armedAction, completeTarget, triggerPing, strictActive, strictPrompt, strictPromptOnBoard, cancelStrictAim, sendStrictGesture, selectedUnitIds, selectionDestinationZones, moveSelectedUnitsTo],
   );
 
   const handleBoardContextMenu = useCallback(
@@ -2773,9 +3170,17 @@ export function BoardInteractionProvider({
         cancelStrictAim();
         return;
       }
+      if (armedAction.kind === "hide") {
+        // 811.1.b: right-click cancels Hide targeting (same convention as target/cancel).
+        setArmedAction({ kind: "none" });
+        closeTransientUi();
+        return;
+      }
       closeTransientUi();
+      // Right-click on empty board space is the other "cancel" for a group selection.
+      setSelectedUnitIds(EMPTY_SELECTION);
     },
-    [cancelStrictAim, closeTransientUi, strictPrompt, strictPromptOnBoard],
+    [cancelStrictAim, closeTransientUi, strictPrompt, strictPromptOnBoard, armedAction, setArmedAction],
   );
 
   const handleBoardPointerDown = useCallback((event: React.PointerEvent) => {
@@ -2858,6 +3263,16 @@ export function BoardInteractionProvider({
           gesture.startedDrag = true;
           suppressClickUntilRef.current = Date.now() + 1000;
           hideCardPreview();
+          const sourceSelected =
+            gesture.owner === "self" &&
+            selectedUnitIds.has(gesture.card.id) &&
+            selectedUnitIds.size > 0;
+          const groupEntries = sourceSelected
+            ? selectedUnitsOnBoard(viewer, selectedUnitIds)
+            : [];
+          if (!sourceSelected && selectedUnitIds.size > 0) {
+            setSelectedUnitIds(EMPTY_SELECTION);
+          }
           beginDragSession({
             kind: "boardCard",
             payload: {
@@ -2874,6 +3289,12 @@ export function BoardInteractionProvider({
               timeStamp: moveEvent.timeStamp,
             },
             originElement: origin,
+            ...(groupEntries.length > 0
+              ? {
+                  groupCards: groupEntries.map((entry) => entry.card),
+                  groupCount: groupEntries.length,
+                }
+              : {}),
           });
         }
         if (gesture.startedDrag && dragSessionRef.current) {
@@ -2939,6 +3360,8 @@ export function BoardInteractionProvider({
       clearDropTarget,
       completeDrop,
       endDragSession,
+      selectedUnitIds,
+      viewer,
     ],
   );
 
@@ -2946,7 +3369,7 @@ export function BoardInteractionProvider({
 
   const openLabelEditor = useCallback(
     (request: LabelEditorRequest) => {
-      if (strictActive) return; // manual labels are not part of strict play
+      if (!SHOW_MANUAL_CONTROLS || strictActive) return; // manual labels are not part of strict play
       setLabelEditor(request);
       setMenu(null);
     },
@@ -2954,6 +3377,7 @@ export function BoardInteractionProvider({
   );
 
   const openCounterEditor = useCallback((request: CounterEditorRequest) => {
+    if (!SHOW_MANUAL_CONTROLS) return;
     setCounterEditor(request);
     setMenu(null);
   }, []);
@@ -2967,7 +3391,7 @@ export function BoardInteractionProvider({
 
   const armLabelPreset = useCallback(
     (preset: LabelPreset) => {
-      if (strictActive) return;
+      if (!SHOW_MANUAL_CONTROLS || strictActive) return;
       setArmedAction({ kind: "label" });
       setLabelSelection(preset);
     },
@@ -2983,13 +3407,17 @@ export function BoardInteractionProvider({
       const lower = key.toLowerCase();
       const command = platformModifierPressed(event);
 
-      if (strictPrompt && strictPromptOnBoard) {
+      if (strictPrompt) {
         if (key === "Escape" || key === "Esc") {
-          event.preventDefault();
-          cancelStrictAim();
-          return;
+          // Board prompts and any cancellable (unpaid) play prompt are withdrawn/cleared here;
+          // the dialog's own fallback only runs when this listener is absent.
+          if (strictPromptOnBoard || promptIsCancellable(strictPrompt)) {
+            event.preventDefault();
+            cancelStrictAim();
+            return;
+          }
         }
-        if (key === "Tab" || key.startsWith("Arrow")) {
+        if (strictPromptOnBoard && (key === "Tab" || key.startsWith("Arrow"))) {
           event.preventDefault();
           const delta =
             key === "Tab"
@@ -3002,7 +3430,7 @@ export function BoardInteractionProvider({
           cycleStrictTarget(delta);
           return;
         }
-        if (key === "Enter") {
+        if (strictPromptOnBoard && key === "Enter") {
           const option = (strictPrompt.options ?? []).find(
             (entry) => !entry.disabled && promptOptionAnchor(entry) === strictPromptHoverId,
           );
@@ -3018,12 +3446,13 @@ export function BoardInteractionProvider({
         event.preventDefault();
         closeTransientUi();
         setArmedAction({ kind: "none" });
+        setSelectedUnitIds(EMPTY_SELECTION);
         return;
       }
       if (event.repeat) return;
 
       // Shift+C duplicate (press) — must be checked before the "c" hold.
-      if (event.shiftKey && lower === "c" && !command && !event.altKey) {
+      if (SHOW_MANUAL_CONTROLS && event.shiftKey && lower === "c" && !command && !event.altKey) {
         event.preventDefault();
         setArmedAction(armedAction.kind === "duplicate" ? { kind: "none" } : { kind: "duplicate" });
         return;
@@ -3051,11 +3480,13 @@ export function BoardInteractionProvider({
         return;
       }
       if (event.code === "Backspace" && event.shiftKey && !command) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         event.preventDefault();
         sendIntent({ type: "rewind_last_action" } as GameActionIntent);
         return;
       }
       if (event.code === "Backspace" && command) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         event.preventDefault();
         sendIntent({ type: "forward_last_rewind" } as GameActionIntent);
         return;
@@ -3063,11 +3494,13 @@ export function BoardInteractionProvider({
       if (command || event.altKey) return;
       if (event.shiftKey) return;
       if (lower === "r" && !event.shiftKey) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         event.preventDefault();
         sendIntent({ type: "rewind_last_action" } as GameActionIntent);
         return;
       }
       if (lower === "d") {
+        if (!SHOW_MANUAL_CONTROLS) return;
         event.preventDefault();
         playBoardSound("card_draw");
         sendIntent({ type: "draw_cards", count: 1, to: "hand" } as GameActionIntent);
@@ -3144,6 +3577,7 @@ export function BoardInteractionProvider({
         return;
       }
       if (lower === "c" && !event.shiftKey) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         event.preventDefault();
         setArmedAction(
           armedAction.kind === "counter" ? { kind: "none" } : { kind: "counter", counter: "white" },
@@ -3152,12 +3586,14 @@ export function BoardInteractionProvider({
         return;
       }
       if (lower === "b" && !event.shiftKey) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         event.preventDefault();
         setArmedAction(armedAction.kind === "buff" ? { kind: "none" } : { kind: "buff" });
         heldKeyboardModeRef.current = "buff";
         return;
       }
       if (lower === "l" && !event.shiftKey && !strictActive) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         event.preventDefault();
         setArmedAction(armedAction.kind === "label" ? { kind: "none" } : { kind: "label" });
         heldKeyboardModeRef.current = "label";
@@ -3176,6 +3612,7 @@ export function BoardInteractionProvider({
         return;
       }
       if (lower === "=" || lower === "-" || /^[0-9]$/.test(lower)) {
+        if (!SHOW_MANUAL_CONTROLS) return;
         const preset = strictActive ? undefined : LABEL_PRESETS.find((candidate) => candidate.hotkey === lower);
         if (!preset) return;
         event.preventDefault();
@@ -3264,16 +3701,29 @@ export function BoardInteractionProvider({
     return ids;
   }, [armedAction, state, viewer, opponent]);
 
+  // Sandbox/manual "start target arrow" mode: draw the same live aim arrow while the player picks
+  // a card, not only after the choice has already been committed.
+  const armedTargetAim = useMemo(() => {
+    if (armedAction.kind !== "target") return null;
+    return {
+      active: true,
+      sourceId: armedAction.sourceCardId,
+      sourceAnchor: armedAction.sourceAnchor,
+      optionIds: targetableCardIds,
+      pinned: [],
+    };
+  }, [armedAction, targetableCardIds]);
+
   const selectedPlusSource = useMemo(() => {
-    if (strictSelectedUnitIds.size === 0 && strictPromptSelection.length === 0) {
+    if (selectedUnitIds.size === 0 && strictPromptSelection.length === 0) {
       return selectedCardIds;
     }
     return new Set([
       ...selectedCardIds,
-      ...strictSelectedUnitIds,
+      ...selectedUnitIds,
       ...strictPromptSelection,
     ]);
-  }, [selectedCardIds, strictSelectedUnitIds, strictPromptSelection]);
+  }, [selectedCardIds, selectedUnitIds, strictPromptSelection]);
 
   const pileCards = useMemo(() => {
     if (!pileViewer) return [];
@@ -3369,12 +3819,18 @@ export function BoardInteractionProvider({
     strictView,
     strictManual,
     strictPromptOptionIds,
+    strictRunePromptOptionIds,
     strictPromptHoverId,
+    strictPromptTargeting,
+    strictPromptSourceId: strictPromptSourceAnchor?.id ?? null,
     showCardPreview,
     showCardPreviewByName,
     hideCardPreview,
     hoveredCardId,
     selectedCardIds: selectedPlusSource,
+    selectedUnitIds,
+    selectionDestinationZones,
+    moveSelectedUnitsTo,
     targetableCardIds,
     armedAction,
     setArmedAction,
@@ -3389,6 +3845,9 @@ export function BoardInteractionProvider({
     pingCard,
     getDropZoneHandlers,
     getHideDropZoneHandlers,
+    hideTargetZones,
+    hideCard,
+    hideCardAt,
     handlePlayerTargetClick,
     handleZoneContextMenu,
     handlePilePress,
@@ -3434,12 +3893,12 @@ export function BoardInteractionProvider({
       {children}
       {strictAmbiguous ? (
         <div
-          className="pointer-events-auto fixed left-1/2 top-[5.2rem] z-[157] w-[min(24rem,calc(100%-1rem))] -translate-x-1/2 rounded-[0.28rem] border border-[rgba(193,210,235,0.5)] bg-[rgba(16,28,46,0.98)] p-[0.45rem] text-[#eef5ff] shadow-[0_10px_24px_rgba(2,7,18,0.6)]"
+          className="pointer-events-auto fixed left-1/2 top-[5.2rem] z-[157] w-[min(30rem,calc(100%-1rem))] -translate-x-1/2 rounded-[0.5rem] border border-[rgba(193,210,235,0.5)] bg-[rgba(16,28,46,0.98)] p-3 text-[#eef5ff] shadow-[0_10px_24px_rgba(2,7,18,0.6)]"
           role="dialog"
           data-testid="strict-ambiguous"
           data-strict-kind={strictAmbiguous.choice.kind}
         >
-          <p className="m-0 text-[0.62rem] font-semibold leading-[1.2]">
+          <p className="m-0 text-[0.95rem] font-semibold leading-[1.3]">
             {rulesReasonText(t, "ambiguous_gesture", "403.3")}
           </p>
           <div className="mt-[0.3rem] flex flex-wrap gap-[0.24rem]">
@@ -3490,7 +3949,25 @@ export function BoardInteractionProvider({
               </span>
             ) : null}
           </div>
+          {strictPromptSourceText ? (
+            <p
+              className="m-0 mt-1 line-clamp-2 text-[0.82rem] leading-[1.35] text-[var(--rb-text-dim,#a39d92)]"
+              data-testid="strict-prompt-source-text"
+            >
+              <RulesText text={strictPromptSourceText} />
+            </p>
+          ) : null}
           <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="strict-prompt-actions">
+            {strictPrompt.cancellable ? (
+              <button
+                type="button"
+                className={`${PROMPT_SECONDARY_BUTTON} !min-h-10 !px-4`}
+                data-testid="strict-prompt-cancel-play"
+                onClick={cancelStrictAim}
+              >
+                {t("rules.ui.cancel") ?? "Cancel play"}
+              </button>
+            ) : null}
             {strictPromptMulti ? (
               <button
                 type="button"
@@ -3528,45 +4005,48 @@ export function BoardInteractionProvider({
       ) : null}
       {strictResponse && !strictPrompt ? (
         <div
-          className="pointer-events-auto fixed left-1/2 top-[5.2rem] z-[157] w-[min(30rem,calc(100%-1rem))] -translate-x-1/2 rounded-[0.28rem] border border-[rgba(255,214,126,0.6)] bg-[rgba(35,29,17,0.97)] px-[0.5rem] py-[0.4rem] text-[0.66rem] font-semibold text-[#fff0cf] shadow-[0_10px_24px_rgba(2,7,18,0.58)]"
+          // Sits just above the player's resting hand (bottom centre), one readable row.
+          className="pointer-events-auto fixed bottom-[calc(15vh+0.75rem)] left-1/2 z-[157] flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 flex-wrap items-center gap-x-4 gap-y-2 rounded-[0.5rem] border border-[rgba(255,214,126,0.65)] bg-[rgba(28,23,14,0.95)] px-4 py-2.5 text-[0.95rem] font-semibold text-[#fff0cf] shadow-[0_14px_34px_rgba(2,7,18,0.6)] backdrop-blur-sm"
           role="status"
           data-testid="strict-response-banner"
           data-strict-response-kind={strictResponse.kind}
           data-strict-response-window={strictResponse.window}
           data-strict-response-empty={strictResponse.hasLegalResponses ? "false" : "true"}
         >
-          <p className="m-0 leading-[1.3]" data-testid="strict-response-window">
-            {strictResponse.title}
-          </p>
-          <p className="m-0 mt-[0.12rem] leading-[1.3] text-[#e3d4b6]" data-testid="strict-response-instruction">
-            {strictResponse.instruction}
-          </p>
-          <div className="mt-[0.32rem] flex flex-wrap items-center gap-[0.3rem]">
+          <div className="min-w-0">
+            <p className="m-0 text-[1rem] font-bold leading-[1.25]" data-testid="strict-response-window">
+              {strictResponse.title}
+            </p>
+            <p className="m-0 mt-0.5 text-[0.86rem] font-medium leading-[1.3] text-[#e3d4b6]" data-testid="strict-response-instruction">
+              {strictResponse.instruction}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className={smallBlueButton}
+              className={`${smallBlueButton} !min-h-10 !px-5 !text-[0.9rem]`}
               data-testid="strict-response-pass"
               onClick={passStrictResponse}
             >
               {t("rules.ui.pass") ?? "Pass"}
-              <kbd className="ml-[0.2rem] rounded-[0.1rem] border border-white/20 bg-black/25 px-[0.18rem] py-[0.02rem] text-[0.5rem]">
+              <kbd className="ml-2 rounded-[0.15rem] border border-white/25 bg-black/30 px-1.5 py-[0.05rem] text-[0.72rem]">
                 W
               </kbd>
             </button>
             <button
               type="button"
-              className={smallNeutralButton}
+              className={`${smallNeutralButton} !min-h-10 !px-4 !text-[0.8rem]`}
               data-testid="strict-response-pass-until-eot"
               onClick={toggleStrictPassUntilEndOfTurn}
             >
               {t("rules.ui.autoPass.passUntilEndOfTurn") ?? "Pass until end of turn"}
-              <kbd className="ml-[0.2rem] rounded-[0.1rem] border border-white/20 bg-black/25 px-[0.18rem] py-[0.02rem] text-[0.5rem]">
+              <kbd className="ml-2 rounded-[0.15rem] border border-white/25 bg-black/30 px-1.5 py-[0.05rem] text-[0.72rem]">
                 ⇧W
               </kbd>
             </button>
             {!strictResponse.hasLegalResponses ? (
               <span
-                className="text-[0.6rem] font-medium text-[#bba98c]"
+                className="text-[0.8rem] font-medium text-[#bba98c]"
                 data-testid="strict-response-empty-hint"
               >
                 {t("rules.ui.noPlayableResponses") ?? "No playable responses right now"}
@@ -3577,7 +4057,7 @@ export function BoardInteractionProvider({
       ) : null}
       {strictNotice ? (
         <div
-          className="pointer-events-none fixed left-1/2 top-[4.5rem] z-[156] w-[min(26rem,calc(100%-1rem))] -translate-x-1/2 rounded-[0.28rem] border border-[rgba(242,138,138,0.55)] bg-[rgba(52,18,24,0.96)] px-[0.55rem] py-[0.34rem] text-center text-[0.68rem] font-semibold leading-[1.25] text-[#ffd5d5] shadow-[0_10px_24px_rgba(2,7,18,0.55)]"
+          className="pointer-events-none fixed left-1/2 top-[4.5rem] z-[156] w-[min(34rem,calc(100%-1rem))] -translate-x-1/2 rounded-[0.5rem] border border-[rgba(242,138,138,0.55)] bg-[rgba(52,18,24,0.96)] px-4 py-2 text-center text-[0.92rem] font-semibold leading-[1.25] text-[#ffd5d5] shadow-[0_10px_24px_rgba(2,7,18,0.55)]"
           role="status"
           data-testid="strict-rejection"
           data-strict-code={strictNotice.code}
@@ -3591,7 +4071,13 @@ export function BoardInteractionProvider({
         session={dragSession}
         deckPositionActive={drag.overZone === "mainDeck" || drag.overZone === "runeDeck"}
       />
-      <TargetArrowOverlay state={state} viewerId={viewerId} live={drag.active} aim={strictAimArrow} />
+      <UnitSelectionHint count={selectedUnitEntries.length} />
+      <TargetArrowOverlay
+        state={state}
+        viewerId={viewerId}
+        live={drag.active}
+        aim={strictAimArrow ?? armedTargetAim}
+      />
       {armedAction.kind === "target" ? (
         <div
           data-target-selection-overlay="true"
@@ -3605,17 +4091,37 @@ export function BoardInteractionProvider({
           </kbd>
         </div>
       ) : null}
+      {armedAction.kind === "hide" ? (
+        <div
+          data-testid="strict-hide-targeting"
+          data-hide-card={armedAction.cardId}
+          className="pointer-events-none fixed bottom-[4.2rem] left-1/2 z-150 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-[0.12rem] rounded-[0.24rem] border border-[rgba(171,158,188,0.72)] bg-[rgba(25,24,23,0.96)] px-[0.7rem] py-[0.32rem] text-center shadow-[0_10px_24px_rgba(9,8,7,0.5)]"
+        >
+          <span className="text-[0.66rem] font-bold uppercase tracking-[0.06em] text-[#ece6da]">
+            {t("rules.ui.hideTargetPrompt", { card: armedAction.cardName }) ??
+              `Choose a battlefield to hide ${armedAction.cardName}`}
+          </span>
+          <span className="text-[0.56rem] font-medium text-[#c0b8c7]">
+            {t("rules.ui.hideTargetHint") ?? "Click a highlighted battlefield. Esc or right-click cancels."}
+          </span>
+          <kbd className="rounded-[0.1rem] border border-white/20 bg-black/25 px-[0.18rem] py-[0.02rem] text-[0.5rem] text-[#ece6da]">
+            Esc
+          </kbd>
+        </div>
+      ) : null}
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
-      <LabelWheel
-        open={armedAction.kind === "label"}
-        selected={labelSelection}
-        anchorX={pointerRef.current.x}
-        anchorY={pointerRef.current.y}
-        onSelect={(preset) => setLabelSelection(preset)}
-        onCustom={(label) => setLabelSelection(customLabelPreset(label))}
-        onClose={() => setArmedAction({ kind: "none" })}
-      />
-      {labelEditor ? (
+      {SHOW_MANUAL_CONTROLS ? (
+        <LabelWheel
+          open={armedAction.kind === "label"}
+          selected={labelSelection}
+          anchorX={pointerRef.current.x}
+          anchorY={pointerRef.current.y}
+          onSelect={(preset) => setLabelSelection(preset)}
+          onCustom={(label) => setLabelSelection(customLabelPreset(label))}
+          onClose={() => setArmedAction({ kind: "none" })}
+        />
+      ) : null}
+      {SHOW_MANUAL_CONTROLS && labelEditor ? (
         <LabelEditor
           card={labelEditor.card}
           open
@@ -3647,7 +4153,7 @@ export function BoardInteractionProvider({
           onClose={() => setLabelEditor(null)}
         />
       ) : null}
-      {counterEditor ? (
+      {SHOW_MANUAL_CONTROLS && counterEditor ? (
         <CounterEditor
           card={counterEditor.card}
           open

@@ -18,11 +18,24 @@ function parse(message: unknown): Record<string, unknown> | null {
 
 describe("MESSAGE_TYPES", () => {
   it("matches the client's accepted type set", () => {
-    expect(MESSAGE_TYPES.size).toBe(36);
+    expect(MESSAGE_TYPES.size).toBe(38); // 36 original + bot_decision / bot_decision_request (additive)
     expect(MESSAGE_TYPES.has("authoritative_patch_commit")).toBe(true);
     expect(MESSAGE_TYPES.has("party_state")).toBe(false);
     expect(AUTH_FAILURE_REASONS.size).toBe(14);
     expect(AUTH_RECOVERY_VALUES.size).toBe(3);
+  });
+});
+
+describe("bot decision frames", () => {
+  const id = "ROOM1";
+  it("validates bot_decision_request and bot_decision", () => {
+    expect(
+      parse({ type: "bot_decision_request", gameInstanceId: id, botId: "b", requestId: "r", difficulty: "low", view: {}, timeoutMs: 8000 }),
+    ).not.toBeNull();
+    expect(parse({ type: "bot_decision_request", gameInstanceId: id, botId: "b" })).toBeNull();
+    expect(parse({ type: "bot_decision", gameInstanceId: id, botId: "b", requestId: "r", intent: { type: "rules_pass" } })).not.toBeNull();
+    expect(parse({ type: "bot_decision", gameInstanceId: id, botId: "b", requestId: "r", intent: null })).not.toBeNull();
+    expect(parse({ type: "bot_decision", gameInstanceId: id, botId: "b", requestId: "r" })).toBeNull();
   });
 });
 

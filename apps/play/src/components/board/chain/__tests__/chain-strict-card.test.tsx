@@ -144,4 +144,19 @@ describe("strict chain card display (R4 bot-room)", () => {
     expect(html).toContain("data-rift-image-kind=\"card-back\"");
     expect(html).not.toContain("data-card-art-source");
   });
+
+  it("does not duplicate the resolving card inside the side-panel (embedded) layout", () => {
+    const html = renderToStaticMarkup(
+      createElement(ChainSlot, {
+        state: room([chainEntry()]),
+        viewerId: "alice",
+        controlledPlayerIds: ["alice"],
+        dispatch: () => undefined,
+        mode: "multiplayer",
+        embedded: true,
+      }),
+    );
+    expect(html).not.toContain("data-chain-stack-stage");
+    expect(html).not.toContain("data-card-art-source");
+  });
 });

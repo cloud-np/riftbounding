@@ -129,6 +129,7 @@ function openTriggerDecision(room: Room, step: RulesStepContext, item: ChainItem
     promptKey: stage === "may" ? "rules.prompt.mayTrigger" : "rules.prompt.payTriggerCost",
     rule: stage === "may" ? "403.1" : "405.2",
     sourceItemId: item.id,
+    ...(item.sourceObjectId ? { sourceObjectId: item.sourceObjectId } : {}),
     options: stage === "may"
       ? [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }]
       : [{ id: "yes", label: "Pay" }, { id: "no", label: "Decline" }],

@@ -25,6 +25,7 @@ import { handlePass } from "./pass";
 import { handleEndTurn } from "./end-turn";
 import { handleChoose } from "./choose";
 import { handleManualDone } from "./manual-done";
+import { handleCancel } from "./cancel";
 import { handleConcede } from "./concede";
 import { handleSetAutoPass } from "./set-auto-pass";
 
@@ -50,6 +51,7 @@ export const INTENT_HANDLERS: Record<RulesIntent["type"], IntentHandler> = {
   rules_end_turn: handleEndTurn,
   rules_choose: handleChoose,
   rules_manual_done: handleManualDone,
+  rules_cancel: handleCancel,
   rules_concede: handleConcede,
   rules_set_auto_pass: handleSetAutoPass,
 };

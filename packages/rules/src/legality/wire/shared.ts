@@ -18,6 +18,7 @@ export const INTENT_TYPES = [
   "rules_end_turn",
   "rules_choose",
   "rules_manual_done",
+  "rules_cancel",
   "rules_concede",
   "rules_set_auto_pass",
 ] as const;
@@ -48,6 +49,8 @@ export function shapeRule(type: IntentType): string {
       return "316.9";
     case "rules_manual_done":
       return "contract:§6.4";
+    case "rules_cancel":
+      return "411.2";
     case "rules_concede":
       return "650";
     case "rules_set_auto_pass":

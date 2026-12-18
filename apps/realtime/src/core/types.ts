@@ -1,6 +1,6 @@
 /** Injected dependencies for the plain-TS room cores (unit-testable without workerd). */
 
-import type { GameVariant, MatchFormat, PlayMode, RoomMode, RulesMode } from "@rift/protocol";
+import type { BotDifficulty, GameVariant, MatchFormat, PlayMode, RoomMode, RulesMode } from "@rift/protocol";
 import type { GuestIdentity } from "../auth";
 
 export interface CoreClock {
@@ -39,6 +39,8 @@ export interface MatchSeatSeed {
   isSoloOpponent?: boolean;
   /** R4 bot-room: this seat is driven by the server-side practice bot. */
   isBot?: boolean;
+  /** Practice-bot difficulty for an `isBot` seat (absent = "random"). */
+  botDifficulty?: BotDifficulty;
   /** Player ids this auth subject controls once joined (solo modes). */
   controlledPlayerIds?: string[];
   seatReady?: boolean;

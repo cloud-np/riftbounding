@@ -6,11 +6,20 @@
  * engine host by `pickStrictBotAction`.
  */
 import { pickStrictBotAction, strictWhoMayAct } from "@rift/engine";
-import type { WhoMayAct, Room, RulesIntent } from "@rift/protocol";
+import { BOT_DECISION_TIMEOUT_MS } from "@rift/protocol";
+import type { BotDifficulty, WhoMayAct, Room, RulesIntent } from "@rift/protocol";
 import { redactRoomForViewer } from "@rift/sync";
 
 /** Hard bound on bot actions per driver wake so a stuck bot cannot starve the room. */
 export const BOT_ACTION_CAP = 64;
+
+/** Wait for the host's `bot_decision` this long before the server picks for a "low" bot. */
+export { BOT_DECISION_TIMEOUT_MS };
+
+/** Difficulty stored on the bot seat (absent = "random"). */
+export function botDifficultyOf(room: Room, botId: string): BotDifficulty {
+  return room.players.find((player) => player.id === botId)?.botDifficulty ?? "random";
+}
 
 /** Bot seats that are still active, in seat order. */
 export function botPlayerIds(room: Room): string[] {

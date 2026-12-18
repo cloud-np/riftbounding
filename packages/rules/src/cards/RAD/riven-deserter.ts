@@ -2,7 +2,12 @@
  * Riven, Deserter (RAD-114) — "When another friendly unit becomes exhausted, give me +1 [Might]
  * this turn. Exhaust a friendly unit: Ready a unit. Use this ability only once each turn."
  */
-import { aUnit, registerCardScript, SELF } from "../sdk";
+import {
+  aUnit,
+  registerCardScript,
+  SELF,
+  WHEN_ANOTHER_FRIENDLY_UNIT_BECOMES_EXHAUSTED,
+} from "../sdk";
 
 registerCardScript({
   name: "Riven, Deserter",
@@ -11,13 +16,7 @@ registerCardScript({
   abilities: [
     {
       kind: "triggered",
-      trigger: {
-        kind: "event",
-        event: {
-          type: "exhaust",
-          subject: { cardType: "unit", controller: "self", excludeSource: true },
-        },
-      },
+      trigger: WHEN_ANOTHER_FRIENDLY_UNIT_BECOMES_EXHAUSTED,
       effect: { op: "temporary_might", amount: 1, target: SELF },
     },
     {

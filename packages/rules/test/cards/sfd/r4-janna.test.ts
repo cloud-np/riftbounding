@@ -14,6 +14,9 @@ describe("Spiritforged R4 — Janna, Savior", () => {
     const enemy = place(s, "p2", "Treasure Hunter", "battlefieldA");
     setControl(s.room, "battlefieldA", "p1");
     s.room.rules!.objects[friend.id] = { ...(s.room.rules!.objects[friend.id] ?? {}), damage: 2 };
+    // The fixture legend is Riven, The Exile, who would make Janna enter ready instead of
+    // exhausted; this test is about Janna's own play trigger.
+    boardOf(s, "p1").legend.splice(0, 1);
 
     fund(s, "p1", "Janna, Savior");
     s.as("p1").play("Janna, Savior", { location: "battlefieldA" }).expectOk();

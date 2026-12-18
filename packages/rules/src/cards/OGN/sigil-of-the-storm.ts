@@ -24,6 +24,7 @@ registerCardScript({
             selector: { cardType: "rune", zone: "runeArea", controller: "self" },
             min: 1,
             max: 1,
+            label: "rules.prompt.chooseRuneToRecycle",
           },
           { op: "recycle", target: { targetRef: "rune" } },
         ],

@@ -1722,6 +1722,8 @@
    "rules.prompt.chooseDestination": "选择目的地",
    "rules.prompt.chooseDiscard": "选择要弃置的卡牌",
    "rules.prompt.chooseRecycle": "选择要回收的卡牌",
+   "rules.prompt.chooseRuneToRecycle": "选择要回收的符文",
+   "rules.prompt.chooseRunesToRecycle": "选择要回收的符文",
    "rules.prompt.chooseSearch": "选择你找到的一张卡牌",
    "rules.prompt.predictRecycle": "洞察：选择要回收的卡牌",
    "rules.prompt.orderTriggers": "排列你的触发技能顺序",
@@ -1870,6 +1872,19 @@
    "rules.ui.hidePocket": "隐藏（背面朝上）",
    "rules.ui.hideCost": "费用：[A]",
    "rules.ui.hideDropHint": "拖放到此处以隐藏；或在战场上拖放时按住 Alt",
+   "rules.ui.hideHere": "在此隐藏",
+   "rules.ui.hideTooltip": "隐藏 — 支付 [A]，将此牌面朝下放置于你控制的战场。在之后的回合中，你可以从那里以 [0] 打出它。",
+   "rules.ui.hideNoBattlefield": "你没有控制可放置面朝下牌的战场。",
+   "rules.ui.hideZoneFull": "你战场的面朝下区域已满。",
+   "rules.ui.hideCannotPay": "你无法支付 [A] 来隐藏此牌。",
+   "rules.ui.hideCostZero": "费用：[0]",
+   "rules.ui.hideTargetPrompt": [
+    "选择要隐藏此牌的战场：",
+    [
+     "card"
+    ]
+   ],
+   "rules.ui.hideTargetHint": "点击高亮的战场。按 Esc 或右键取消。",
    "rules.ui.targetAimInstruction": "选择目标：将箭头拖到高亮的单位上",
    "rules.ui.showdownAt": [
     "对决：",
@@ -1949,6 +1964,16 @@
    "rules.ui.reasonWithRule": [
     [
      "reason"
+    ],
+    "（规则 ",
+    [
+     "rule"
+    ],
+    "）"
+   ],
+   "rules.ui.rulePlain": [
+    [
+     "excerpt"
     ],
     "（规则 ",
     [

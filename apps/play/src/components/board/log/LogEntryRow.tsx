@@ -9,6 +9,7 @@ import type { GameplayLogEntry } from "@rift/protocol";
 import { cardImageUrl, domainAsset, placeholderUrl, staticAsset } from "@/lib/assets";
 
 import { DotIcon } from "../header/icons";
+import { RuleTokenText } from "../text/RuleTokenText";
 import {
   cardInstanceFromCard,
   deriveActionKind,
@@ -16,6 +17,7 @@ import {
   segmentLogEntry,
 } from "./log-segments";
 import { ACTION_ICONS } from "./action-icons";
+import { cardTypeColor, cardTypeTone } from "./card-type-color";
 import { SafeImg } from "../card/SafeImg";
 
 const ACTION_LABEL_KEYS: Record<string, string> = {
@@ -122,7 +124,11 @@ function LogSegments({
     <>
       {segments.map((segment, index) => {
         if (segment.type === "text") {
-          return <span key={`text-${index}`}>{segment.value}</span>;
+          return (
+            <span key={`text-${index}`}>
+              <RuleTokenText text={segment.value} />
+            </span>
+          );
         }
         if (segment.type === "resource") {
           return (
@@ -162,7 +168,14 @@ function LogSegments({
               onBlur={onCardHoverEnd}
             >
               <CardThumb cardCode={segment.cardCode} />
-              <span className="inline rounded-[0.08rem] font-bold text-[#f4fbff] underline decoration-[rgba(151,201,255,0.36)] decoration-dotted underline-offset-[0.12rem]">
+              <span
+                className="inline rounded-[0.08rem] font-bold underline decoration-dotted underline-offset-[0.12rem]"
+                data-log-card-tone={cardTypeTone(catalog)}
+                style={{
+                  color: cardTypeColor(catalog),
+                  textDecorationColor: `${cardTypeColor(catalog)}66`,
+                }}
+              >
                 {segment.value}
               </span>
             </button>

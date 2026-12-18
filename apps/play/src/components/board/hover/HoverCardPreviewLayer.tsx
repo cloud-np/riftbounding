@@ -7,13 +7,12 @@ import { cardArtUrl } from "@/lib/assets";
 
 import { CardArt } from "../card/CardArt";
 import { cardMeta } from "../card/card-meta";
-import { rarityTier } from "../card/rarity";
+import { isTokenCard, rarityTier } from "../card/rarity";
 import { ProceduralCardFace, domainStyleVars } from "../card/ProceduralCardFace";
 import type { HoverPreviewState } from "../interaction/types";
 import { useAnimationLevel } from "../theme/motion";
 import { tokenArtForName, useBoardCustomization } from "../layout/customization";
-import { computeHoverPreviewLayout, HOVER_PREVIEW_RULES_GAP_PX, HOVER_RULES_BASE_FONT_PX } from "./hover-metrics";
-import { KeywordRulesPanel } from "./KeywordRulesPanel";
+import { computeHoverPreviewLayout } from "./hover-metrics";
 
 export interface HoverCardPreviewLayerProps {
   preview: HoverPreviewState | null;
@@ -116,6 +115,7 @@ export function HoverCardPreviewLayer({ preview }: HoverCardPreviewLayerProps) {
         };
 
   const vars = domainStyleVars(cardMeta(preview.card));
+  const token = isTokenCard(preview.card);
 
   return createPortal(
     <div
@@ -130,6 +130,7 @@ export function HoverCardPreviewLayer({ preview }: HoverCardPreviewLayerProps) {
           ref={cardRef}
           className="hv-card"
           data-rarity-tier={rarityTier(preview.card) ?? undefined}
+          data-card-token={token ? "true" : undefined}
           data-motion={level}
           style={{ width: `${layout.outerWidth}px`, height: `${layout.outerHeight}px` }}
         >
@@ -150,24 +151,6 @@ export function HoverCardPreviewLayer({ preview }: HoverCardPreviewLayerProps) {
           <span className="hv-rim" />
           <span className="hv-glare" />
         </div>
-      </div>
-      <div
-        ref={rulesRef}
-        className="overflow-hidden"
-        style={{
-          marginTop: `${HOVER_PREVIEW_RULES_GAP_PX}px`,
-          maxHeight: `${Math.max(120, viewport.height - 16 - layout.outerHeight - HOVER_PREVIEW_RULES_GAP_PX)}px`,
-        }}
-      >
-        <KeywordRulesPanel
-          card={preview.card}
-          className="hv-rules"
-          style={{
-            fontSize: `${HOVER_RULES_BASE_FONT_PX * (preview.scale ?? 1)}px`,
-            background: "linear-gradient(180deg, var(--rb-surface-2, #15171b), var(--rb-surface, #0e0f12) 70%)",
-            borderColor: "var(--rb-border-strong, rgba(200,170,110,0.45))",
-          }}
-        />
       </div>
     </div>,
     document.body,

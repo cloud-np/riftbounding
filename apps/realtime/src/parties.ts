@@ -238,12 +238,32 @@ export class Match extends Server<Env> {
     }
     await this.core.handleMessage(connection.id, parsed);
     await this.persist();
+    await this.scheduleBotAlarm();
   }
 
   override async onClose(connection: Connection): Promise<void> {
     if (!this.core) return;
-    this.core.removeConnection(connection.id);
+    await this.core.removeConnection(connection.id);
     await this.persist();
+    await this.scheduleBotAlarm();
+  }
+
+  /** Client-driven ("low") bot: wake up to let the server pick when the host never replied. */
+  private async scheduleBotAlarm(): Promise<void> {
+    const next = this.core?.nextBotAlarmAt() ?? null;
+    if (next === null) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    await this.ctx.storage.setAlarm(next);
+  }
+
+  override async onAlarm(): Promise<void> {
+    await this.ensureLoaded();
+    if (!this.core) return;
+    await this.core.checkBotDecisionTimeout();
+    await this.persist();
+    await this.scheduleBotAlarm();
   }
 
   override async onRequest(request: Request): Promise<Response> {
@@ -293,6 +313,7 @@ export class Match extends Server<Env> {
     }
     const result = await this.core.handleHttp(action, body, verified.identity);
     await this.persist();
+    await this.scheduleBotAlarm();
     return jsonResponse(result.body, result.status);
   }
 }

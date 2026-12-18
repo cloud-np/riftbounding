@@ -17,7 +17,7 @@ const PLAYER_LAYER_CLASS =
 
 const AREA_CLASS = {
   leftLanes:
-    "[grid-area:leftLanes] min-h-0 min-w-0 mr-(--base-legend-clearance) grid grid-cols-[minmax(0,9fr)_minmax(0,11fr)] gap-[0.16rem]",
+    "[grid-area:leftLanes] min-h-0 min-w-0 mr-(--base-legend-clearance) grid grid-cols-[minmax(0,7fr)_minmax(0,13fr)] gap-[0.16rem]",
   runeDeck:
     "[grid-area:runeDeck] min-h-0 w-fit self-end transform-[translate(var(--rune-deck-lane-x),calc(var(--rune-deck-lane-y)-var(--rune-deck-edge-lift)))] pointer-events-none",
   legend:
@@ -253,7 +253,9 @@ export function PlayerLayer({
           </div>
         ) : null}
         {side === "self" && handSlot ? (
-          <div className="w-full min-h-0 border-none bg-transparent p-0 flex items-end justify-center shadow-none pointer-events-auto">
+          // Pass-through wrapper: the hand slot decides what takes the pointer (its cards), so the
+          // enlarged hand band never swallows clicks on the base row behind it.
+          <div className="w-full min-h-0 border-none bg-transparent p-0 flex items-end justify-center shadow-none pointer-events-none">
             {handSlot}
           </div>
         ) : interaction ? (

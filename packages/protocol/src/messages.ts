@@ -13,7 +13,7 @@
  */
 
 import type {
-  ActionClock, ConstructedDeckRegistration, GameplayLogEntry, RealtimeState, Room, RoomPhase,
+  ActionClock, BotDifficulty, ConstructedDeckRegistration, GameplayLogEntry, RealtimeState, Room, RoomPhase,
   RoomSessionDoc, Spectator, ViewerRole,
 } from "./game-state";
 
@@ -104,7 +104,37 @@ export interface SpectatorViewGrantUpdateMessage extends WireEnvelope {
   clientActionId?: string;
 }
 
+/**
+ * Client-driven bot seat ("low" difficulty). Reply to a `bot_decision_request` from the room's
+ * human host. The server accepts it only from the bot room's owner, only for the pending
+ * `requestId`, and applies `intent` as the bot's action (rejected intents fall back to the
+ * server's random picker). `intent: null` means "no decision" (server picks).
+ */
+export interface BotDecisionMessage extends WireEnvelope {
+  type: "bot_decision";
+  botId: string;
+  requestId: string;
+  intent: unknown | null;                // RulesIntent (rules-state.ts)
+}
+
 /* ------------------------------------------------------------- server → client */
+
+/**
+ * Sent to the human host of a "low"-difficulty bot room whenever the bot may act. `requestId` is
+ * `${botId}:${room.actionCount ?? 0}:${sequence}` and changes after every accepted action.
+ * `view` is the bot's own redacted room (never the human's hidden information). The server falls
+ * back to its random picker after `BOT_DECISION_TIMEOUT_MS` (8000) without a valid reply.
+ */
+export interface BotDecisionRequestMessage extends WireEnvelope {
+  type: "bot_decision_request";
+  botId: string;
+  requestId: string;
+  difficulty: BotDifficulty;
+  view: Room;
+  timeoutMs: number;
+}
+export const BOT_DECISION_TIMEOUT_MS = 8_000;
+
 
 export interface AuthSessionMessage extends WireEnvelope { type: "auth_session"; tokenRemainingMs: number; clientRequestId?: string; }
 export interface ActivityHistoryPageMessage extends WireEnvelope {
@@ -279,7 +309,8 @@ export type ClientToServerMessage =
   | AuthRefreshMessage | CustomizationRefreshMessage | ActivityHistoryRequestMessage
   | ChatSendMessage | JudgeCallCreateMessage | JudgeCallPrivateCreateMessage | JudgeCallCloseMessage
   | JudgeFeedbackSubmitMessage | PlayerReportSubmitMessage | PresenceUpdateMessage
-  | RoomShellActionMessage | ActionIntentMessage | SpectatorViewGrantUpdateMessage;
+  | RoomShellActionMessage | ActionIntentMessage | SpectatorViewGrantUpdateMessage
+  | BotDecisionMessage;
 
 export type ServerToClientMessage =
   | AuthSessionMessage | ActivityHistoryPageMessage | ChatSyncMessage | ChatAppendMessage
@@ -287,7 +318,7 @@ export type ServerToClientMessage =
   | RoomShellSyncMessage | RoomShellActionAckMessage | SpectatorRosterSyncMessage
   | GameplayActionNoopAckMessage | AuthoritativeResumeAckMessage | RewindConfirmationStateMessage
   | SpectatorViewGrantAckMessage | AuthoritativeSnapshotMessage | AuthoritativePatchCommitMessage
-  | PresenceEventMessage | ServerErrorMessage | PongMessage;
+  | PresenceEventMessage | ServerErrorMessage | PongMessage | BotDecisionRequestMessage;
 
 /* ------------------------------------------------------------- room HTTP API */
 

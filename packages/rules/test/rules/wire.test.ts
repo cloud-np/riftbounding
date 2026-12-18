@@ -5,6 +5,7 @@ describe("per-intent wire validators [R349][R399][R144][R411.2]", () => {
   it("[R349] registers one validator for every rules_* intent type", () => {
     expect(Object.keys(WIRE_VALIDATORS).sort()).toEqual([
       "rules_activate",
+      "rules_cancel",
       "rules_choose",
       "rules_concede",
       "rules_end_turn",

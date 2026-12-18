@@ -13,6 +13,7 @@ export * from "./presence";
 export * from "./settings";
 export * from "./sound";
 export * from "./deriveActionSound";
+export * from "./deriveShowdownSound";
 export * from "./patch";
 export * from "./matchRuntime";
 export * from "./matchmaking";

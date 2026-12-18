@@ -8,6 +8,7 @@ import type { CardInstance, Zone } from "@rift/protocol";
 
 import { useBoardInteractionOptional } from "../interaction/context";
 import { playBoardSound } from "../interaction/sfx";
+import { SHOW_MANUAL_CONTROLS } from "../manual-controls";
 import type { GameActionIntent } from "../slot-types";
 import type { CardSide } from "./types";
 
@@ -187,7 +188,7 @@ export function CardActionButtons({ card, zone, owner, faceDown }: CardActionBut
       ) : null}
       {zone !== "hand" && zone !== "runeArea" && !faceDown ? (
         <>
-          {!strictLocked ? (
+          {SHOW_MANUAL_CONTROLS && !strictLocked ? (
             <ActionButton
               label={t("sim.tablet.labels") ?? "Labels"}
               onClick={() => interaction.openLabelEditor({ zone, card, owner: "self" })}
@@ -195,7 +196,7 @@ export function CardActionButtons({ card, zone, owner, faceDown }: CardActionBut
               <TagIcon />
             </ActionButton>
           ) : null}
-          {!strictLocked ? (
+          {SHOW_MANUAL_CONTROLS && !strictLocked ? (
             <ActionButton
               label={t("sim.tablet.counter") ?? "Counters"}
               onClick={() => interaction.openCounterEditor({ zone, card, owner: "self" })}

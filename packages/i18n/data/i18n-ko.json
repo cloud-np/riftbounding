@@ -1706,6 +1706,8 @@
    "rules.prompt.chooseDestination": "목적지를 선택하세요",
    "rules.prompt.chooseDiscard": "버릴 카드를 선택하세요",
    "rules.prompt.chooseRecycle": "재활용할 카드를 선택하세요",
+   "rules.prompt.chooseRuneToRecycle": "재활용할 룬을 선택하세요",
+   "rules.prompt.chooseRunesToRecycle": "재활용할 룬을 선택하세요",
    "rules.prompt.chooseSearch": "찾은 카드를 선택하세요",
    "rules.prompt.predictRecycle": "예측: 재활용할 카드를 선택하세요",
    "rules.prompt.orderTriggers": "격발 스킬의 순서를 정하세요",
@@ -1853,6 +1855,19 @@
    "rules.ui.hidePocket": "숨기기 (뒷면)",
    "rules.ui.hideCost": "비용: [A]",
    "rules.ui.hideDropHint": "여기에 놓아 숨기거나, 전장에 놓을 때 Alt를 누르세요",
+   "rules.ui.hideHere": "여기에 숨기기",
+   "rules.ui.hideTooltip": "숨김 — [A]를 지불하고 이 카드를 당신이 통제하는 전장에 뒷면으로 놓습니다. 이후 턴에 그곳에서 [0]으로 플레이할 수 있습니다.",
+   "rules.ui.hideNoBattlefield": "뒷면 카드를 놓을 수 있는 통제 중인 전장이 없습니다.",
+   "rules.ui.hideZoneFull": "당신의 전장 뒷면 구역이 이미 가득 찼습니다.",
+   "rules.ui.hideCannotPay": "이 카드를 숨기기 위한 [A]를 지불할 수 없습니다.",
+   "rules.ui.hideCostZero": "비용: [0]",
+   "rules.ui.hideTargetPrompt": [
+    "숨길 전장 선택: ",
+    [
+     "card"
+    ]
+   ],
+   "rules.ui.hideTargetHint": "강조된 전장을 클릭하세요. Esc 또는 우클릭으로 취소합니다.",
    "rules.ui.targetAimInstruction": "대상을 선택하세요: 화살표를 강조된 유닛으로 끌어다 놓으세요",
    "rules.ui.showdownAt": [
     "결전: ",
@@ -1930,6 +1945,16 @@
    "rules.ui.reasonWithRule": [
     [
      "reason"
+    ],
+    " (규칙 ",
+    [
+     "rule"
+    ],
+    ")"
+   ],
+   "rules.ui.rulePlain": [
+    [
+     "excerpt"
     ],
     " (규칙 ",
     [
